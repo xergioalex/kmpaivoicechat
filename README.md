@@ -1,41 +1,62 @@
-# KMPTodoApp
+# KMP AI Voice Chat
 
-A cross-platform Todo app written **once in `commonMain`** with Kotlin Multiplatform + Compose Multiplatform, and shipped to **Android, iOS, Desktop (JVM), Web (Wasm), and Web (JS)** from a single shared module.
+KMP AI Voice Chat is a Kotlin Multiplatform + Compose Multiplatform demo app that pairs OpenAI's text, transcription, and Realtime APIs into a single ChatGPT-like assistant experience — typing, voice messages, or live spoken conversation, all from one shared codebase. The app runs on Android, iOS, Desktop, and Web (text only on the browser).
 
-The point of this project is to exercise the real bondades of KMP — shared domain, shared UI, platform code only where it earns its keep — on a small but realistic product.
+**This MVP calls OpenAI directly from the client for demo purposes only.** A production version should use a backend proxy to keep the API key secure. See [Security warning](#security-warning) below and [`docs/SECURITY.md`](docs/SECURITY.md) for the full guidance.
 
-![KMPTodoApp running on the Android emulator alongside the source tree in Android Studio](assets/android_studio_setup.png)
+![KMP AI Voice Chat running on the Android emulator alongside the source tree in Android Studio](assets/android_studio_setup.png)
 
 ## Features
 
-- **Full CRUD** with title, notes, category, priority (Low / Medium / High), due date, and done flag
-- **Filter** by *All / Active / Done* (filter persists across sessions) and **free-text search** over title / notes / category
-- **Mark done with strikethrough**; the list re-sorts so active tasks come first, then by priority and due date
-- **Material 3 date picker** for due dates
-- **Theme**: System / Light / Dark — your choice persists per device
-- **i18n out of the box**: English + Spanish; the app picks up the system locale
-- **Adaptive layout**: single-pane on phones, list + detail on tablets / desktop / web (≥ 720 dp wide)
-- **Native share** per platform: Android intent / iOS share sheet / Desktop clipboard / browser `navigator.clipboard`
-- **Persistent storage** on Android, iOS and Desktop via SQLite (SQLDelight). Web is in-memory in v1 (see [App Overview → What's next](docs/APP_OVERVIEW.md#whats-next))
+- **Text chat** — message bubbles for user and assistant turns, an input field, and a send button. Calls `POST https://api.openai.com/v1/responses` via Ktor.
+- **🎤 Voice messages** — push-to-talk mic button records a clip, uploads it to `POST /v1/audio/transcriptions` (`gpt-4o-mini-transcribe`), then routes the transcript through the same chat flow so the assistant replies as a regular bubble.
+- **🎙 Realtime voice chat** — a button in the top bar opens a dedicated screen that connects to `wss://api.openai.com/v1/realtime`, streams microphone PCM16 24 kHz audio, and plays back the assistant's audio deltas live with server-side voice activity detection.
+- **Loading / recording / transcribing / error states** — surfaced through `ChatUiState` and `RealtimeUiState`, rendered in Compose with an animated voice orb and a recording bar.
+- **API key plumbing** — read from a project-root `.env` file (or the `OPENAI_API_KEY` environment variable) at build time and baked into a generated `BuildConfig.kt`.
+- **i18n** — English + Spanish via Compose Multiplatform resources; locale follows the system.
+- **Material 3 theming** — shared `AppTheme` works on every target with light/dark color schemes.
+- **No persistence in v1** — conversations live in the `ChatViewModel` / `RealtimeVoiceViewModel` only; restarting the app clears them.
 
-> **Want the full story** — feature list, source set layout, persistence backends per platform, and which KMP patterns each piece exercises? Read **[`docs/APP_OVERVIEW.md`](docs/APP_OVERVIEW.md)**.
+### Voice support matrix
+
+| Feature | Android | iOS | Desktop | Web (JS / Wasm) |
+|---|---|---|---|---|
+| Text chat | ✅ | ✅ | ✅ | Compiles, blocked by CORS |
+| Voice messages (transcription) | ✅ | ✅ (AAC m4a) | ✅ (PCM → WAV) | Stub |
+| Realtime voice chat | ✅ | ✅ (AVAudioEngine) | ✅ | Stub |
+
+> **Want the full story** — source-set layout, OpenAI request/event shapes, voice subsystem design, and which KMP patterns each piece exercises? Read **[`docs/APP_OVERVIEW.md`](docs/APP_OVERVIEW.md)** and **[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)**.
 
 ## Architecture at a glance
 
 ```
-commonMain          domain/   →   ui/   (StateFlow ViewModels, Compose screens, Material 3 theme)
-                       ▲
-                       │ implements
+commonMain   ui/ ── ChatScreen          RealtimeVoiceScreen
+                       │                        │
+                       ▼                        ▼
+                 ChatViewModel          RealtimeVoiceViewModel
+                       │                        │
+                       ▼                        ▼
+        ┌──────────────────────────┐  ┌────────────────────────┐
+        │ OpenAIChatService        │  │ RealtimeVoiceClient    │
+        │ OpenAITranscriptionSvc   │  │ (Ktor WebSockets)      │
+        └──────────────────────────┘  └────────────────────────┘
+                       ▲                        ▲
+                       │            voice/      │
+                       │  AudioRecorder · PcmAudioStream · PcmAudioPlayer · MicrophonePermission
+                       │  (interfaces in commonMain, concrete classes per platform)
                        │
-nonWebMain          data/SqlTaskRepository (SQLDelight)        ── android / ios / jvm
-webMain             data/InMemoryTaskRepository (StateFlow)    ── jsMain   / wasmJsMain
+   androidMain (OkHttp + AudioRecord/AudioTrack)
+   iosMain     (Darwin + AVAudioRecorder; realtime stubbed in v1)
+   jvmMain     (CIO + javax.sound.sampled)
+   jsMain & wasmJsMain (JS engine; voice stubs)
 ```
 
-- All UI, ViewModels, and the domain model live in `commonMain` — no per-platform clones.
-- `TaskRepository` is one interface with two implementations split by an intermediate `nonWebMain` source set.
-- Platform-only concerns (database driver, settings backend, native share) sit behind `expect`/`actual` or behind small per-platform classes injected via an `AppContainer` data class.
+- All UI, both `ViewModel`s, every OpenAI service, and the DTOs in `chat/OpenAIModels.kt` + `realtime/RealtimeEvents.kt` live in `commonMain` — no per-platform clones.
+- The Ktor `HttpClient` is created in `commonMain` via `HttpClientFactory.createHttpClient()` with `ContentNegotiation` + `WebSockets` installed. Per-target engines are wired through `*Main.dependencies`; Ktor resolves the engine automatically at runtime.
+- Audio capture/playback uses plain Kotlin **interfaces** in `commonMain` (`voice/`); each platform implements them with native APIs. We chose interfaces over `expect class` because Android needs a `Context` in the constructor.
+- The `AppContainer` is built at each platform's entry point with `BuildConfig.OPENAI_API_KEY`, `createHttpClient()`, and the platform-specific audio classes, then handed to `App(container)`.
 
-The whole thing reads like a normal Android Compose app with the platform glue moved outside `commonMain`. See [App Overview](docs/APP_OVERVIEW.md) and [Architecture](docs/ARCHITECTURE.md) for the long version.
+See [App Overview](docs/APP_OVERVIEW.md) and [Architecture](docs/ARCHITECTURE.md) for the long version.
 
 ## Tech stack
 
@@ -43,32 +64,108 @@ The whole thing reads like a normal Android Compose app with the platform glue m
 |---|---|---|
 | **Kotlin Multiplatform** | 2.3.20 | Shared language across all targets |
 | **Compose Multiplatform** | 1.10.3 | Shared declarative UI on every target |
-| **Material 3** | 1.10.0-alpha05 | Design system, theming, date picker |
+| **Material 3** | 1.10.0-alpha05 | Design system, theming, chat bubbles |
 | **AndroidX Lifecycle (KMP)** | 2.10.0 | `ViewModel` + `viewModelScope` in `commonMain` |
-| **SQLDelight** | 2.1.0 | Type-safe SQLite for Android / iOS / JVM |
-| **kotlinx-datetime** | 0.7.1 | `LocalDateTime` + `TimeZone` formatting; pairs with `kotlin.time` for `Instant` / `Clock` |
-| **multiplatform-settings** | 1.2.0 | Persistent key-value (theme, filter) on every target |
+| **Ktor** | 3.3.1 | Multiplatform HTTP client (core + content-negotiation + json + logging + **websockets** for the Realtime API) |
+| **kotlinx-serialization** | 1.9.0 | JSON for the OpenAI Responses API DTOs |
+| **kotlinx-coroutines** | 1.10.2 | Core + Swing dispatcher (Desktop) + `coroutines-test` (commonTest) |
 | **Compose Hot Reload** | 1.0.0 | Live reload while iterating on Desktop |
 
-Full catalog with rationale: [docs/TECHNOLOGIES.md](docs/TECHNOLOGIES.md).
+Full catalog with rationale: [`docs/TECHNOLOGIES.md`](docs/TECHNOLOGIES.md).
 
-## Quick start
+## Configure `OPENAI_API_KEY`
 
-> ⚠️ Use **Java 21** for Gradle. The bundled Kotlin compiler in Gradle 8.14 doesn't yet handle newer JDKs. On macOS:
+The app reads the OpenAI key at build time and bakes it into a generated `BuildConfig.kt`. The key is **never** hardcoded in source and **never** committed.
+
+1. Copy the template at the project root:
+
+   ```bash
+   cp .env.example .env
+   ```
+
+2. Edit `.env` and set:
+
+   ```env
+   OPENAI_API_KEY=sk-your-real-key
+   ```
+
+3. Rebuild — the value lands in `composeApp/build/generated/buildconfig/commonMain/kotlin/com/xergioalex/kmpaivoicechat/config/BuildConfig.kt` and is read by every target's entry point.
+
+`.env` is git-ignored (see `.gitignore`); only `.env.example` is committed. For CI, set the `OPENAI_API_KEY` environment variable instead — `composeApp/build.gradle.kts` falls back to it when `.env` is absent or doesn't define the key.
+
+> **Reminder:** even with this plumbing, the key is still embedded in the shipped binary. Treat it as demo-only. See [Security warning](#security-warning).
+
+## How to run
+
+> Use **Java 21** for Gradle. The bundled Kotlin compiler in Gradle 8.14 doesn't yet handle newer JDKs. On macOS:
 > ```bash
 > export JAVA_HOME="/Library/Java/JavaVirtualMachines/temurin-21.jdk/Contents/Home"
 > ```
 > When you run from Android Studio's Run config, the IDE supplies its own JDK and you don't need this export.
 
 ```bash
-./gradlew :composeApp:run                              # Desktop (with Compose Hot Reload)
-./gradlew :composeApp:installDebug                     # Android (needs an emulator/device)
-./gradlew :composeApp:wasmJsBrowserDevelopmentRun      # Web (Wasm — preferred)
-./gradlew :composeApp:jsBrowserDevelopmentRun          # Web (JS — legacy fallback)
-# iOS: open iosApp/iosApp.xcodeproj in Xcode and ⌘R
+# Desktop (with Compose Hot Reload — fastest UI loop)
+./gradlew :composeApp:run
+
+# Android (needs an emulator/device booted; uses ktor-client-okhttp)
+./gradlew :composeApp:installDebug
+
+# iOS — open in Xcode and ⌘R (uses ktor-client-darwin)
+open iosApp/iosApp.xcodeproj
+
+# Web (Wasm — preferred). Compiles and renders, but the OpenAI call will fail (CORS).
+./gradlew :composeApp:wasmJsBrowserDevelopmentRun
+
+# Web (JS — legacy fallback). Same CORS limitation.
+./gradlew :composeApp:jsBrowserDevelopmentRun
 ```
 
-Full command reference: [docs/DEVELOPMENT_COMMANDS.md](docs/DEVELOPMENT_COMMANDS.md).
+Full command reference: [`docs/DEVELOPMENT_COMMANDS.md`](docs/DEVELOPMENT_COMMANDS.md).
+
+### First time you tap the mic
+
+The first push-to-talk recording or realtime session triggers the OS microphone prompt:
+
+- **Android** — system dialog from `ActivityResultContracts.RequestPermission` (declared via `RECORD_AUDIO` in the manifest). If you tap "Don't allow" once, future taps are silently denied; re-grant from **Settings → Apps → KMP AI Voice Chat → Permissions → Microphone**.
+- **iOS** — uses `NSMicrophoneUsageDescription` from `iosApp/iosApp/Info.plist`. Re-grant from **Settings → Privacy & Security → Microphone**.
+- **macOS Desktop** — the JVM inherits Terminal/IDE microphone access. The first time, macOS shows a system prompt for the parent app (Android Studio, IntelliJ, or Terminal); allow it and re-run.
+- **iOS realtime** uses `AVAudioEngine` with an input tap + `AVAudioConverter` for PCM16 24 kHz conversion, and an `AVAudioPlayerNode` for low-latency playback. Same `NSMicrophoneUsageDescription` covers both voice messages and realtime.
+- **Web** is text-only and even text is blocked by CORS — voice features are unsupported.
+
+## Security warning
+
+This demo calls the OpenAI API directly from the client app and uses a local development API key. **This is only acceptable for local demos and learning. Do not ship this approach to production.** For production, route OpenAI requests through a backend — Cloudflare Worker, Supabase Edge Function, Ktor server, Django API, or another trusted server-side component. **Never expose your OpenAI API key in a public client app.**
+
+Anything embedded in a mobile/web app can be reverse-engineered out: an Android APK can be decompiled, an iOS framework inspected, the Wasm/JS bundle read line by line. The only correct production architecture is:
+
+```
+client app  →  your backend (holds the OpenAI key)  →  api.openai.com
+```
+
+See [`docs/SECURITY.md`](docs/SECURITY.md) for the full guidance, including proxy patterns and how to handle key rotation.
+
+## Web limitations
+
+The web targets (Wasm and JS) compile and render the chat UI exactly like the other platforms, but **direct calls to `https://api.openai.com` are blocked by the browser**:
+
+- **CORS** — OpenAI does not send `Access-Control-Allow-Origin` for browser origins. The request is rejected before it leaves the browser.
+- **Visible API key** — even if CORS were open, the key would be visible in browser dev tools (Network tab, source maps, Wasm strings).
+
+Until you add a backend proxy, the chat will load on the web target but every send returns a network error. The other platforms (Android, iOS, Desktop) reach the API directly because OS-level HTTP clients aren't subject to browser CORS.
+
+## Next steps
+
+Improvements left as exercises (and the natural follow-ups when this stops being a demo):
+
+- **Browser voice** — wire `MediaRecorder`/`AudioWorklet` for voice messages and `WebSocket` for realtime, behind a backend proxy (CORS + key safety)
+- **Streaming text responses** — switch the Responses API call to `stream: true` and consume the SSE chunks; render tokens as they arrive
+- **Persistence** — keep conversation history across launches (SQLDelight on Android/iOS/JVM, IndexedDB or `localStorage` on web)
+- **Multiple conversations** — sidebar with a list of chats, each with its own message history
+- **Markdown rendering** — render assistant replies with code blocks, lists, links (a multiplatform markdown renderer like `multiplatform-markdown-renderer`)
+- **System prompt customization** — UI to edit the `instructions` field of the Responses API and Realtime sessions
+- **Backend proxy** — the production fix; route every OpenAI request (including the realtime websocket) through your own server and remove the client-side key entirely
+- **Tool calling** — wire the OpenAI tools/function-calling API and handle round-trips, including realtime function calls
+- **Image input** — extend the Responses API call with multimodal image input
 
 ## Getting started (new to KMP?)
 
@@ -81,9 +178,10 @@ If this is your first Kotlin Multiplatform project on macOS, walk these in order
 
 ## What's inside
 
-- `composeApp/` — the only Gradle subproject. Shared UI in `commonMain`, SQL repository in `nonWebMain`, in-memory repository in `webMain`, platform glue in `androidMain` / `iosMain` / `jvmMain` / `jsMain` / `wasmJsMain`
+- `composeApp/` — the only Gradle subproject. Shared UI, `ChatViewModel`, and `OpenAIChatService` in `commonMain`; per-platform Ktor engines and entry points in `androidMain` / `iosMain` / `jvmMain` / `jsMain` / `wasmJsMain`
 - `iosApp/` — Xcode project that consumes the `ComposeApp` framework
 - `gradle/libs.versions.toml` — single version catalog (every dependency pinned here)
+- `.env.example` — committed template for the API key plumbing (copy to `.env`)
 - `docs/` — full documentation set (see below)
 - `.claude/` — Claude Code skills and agents tuned for KMP work
 - `AGENTS.md` — single source of truth for AI assistants (Claude, Cursor, Codex, Gemini, Copilot)
@@ -104,13 +202,13 @@ If this is your first Kotlin Multiplatform project on macOS, walk these in order
 | Internationalization | [`docs/I18N_GUIDE.md`](docs/I18N_GUIDE.md) |
 | Performance | [`docs/PERFORMANCE.md`](docs/PERFORMANCE.md) |
 | Accessibility | [`docs/ACCESSIBILITY.md`](docs/ACCESSIBILITY.md) |
-| Security | [`docs/SECURITY.md`](docs/SECURITY.md) |
+| Security (READ FIRST for production) | [`docs/SECURITY.md`](docs/SECURITY.md) |
 | Fork rebrand checklist | [`docs/FORK_CUSTOMIZATION.md`](docs/FORK_CUSTOMIZATION.md) |
 | AI agent onboarding | [`docs/AI_AGENT_ONBOARDING.md`](docs/AI_AGENT_ONBOARDING.md) |
 
 ## Project history
 
-Bootstrapped from [`xergioalex/kmpstarter`](https://github.com/xergioalex/kmpstarter). Renameable identifiers from the upstream starter are flagged in source with `// FORK-RENAME:` comments — `grep -rn 'FORK-RENAME' .` to list them.
+Bootstrapped from [`xergioalex/kmpstarter`](https://github.com/xergioalex/kmpstarter), then pivoted from a Todo app demo to this OpenAI chat demo. Renameable identifiers from the upstream starter are flagged in source with `// FORK-RENAME:` comments — `grep -rn 'FORK-RENAME' .` to list them.
 
 ## License
 

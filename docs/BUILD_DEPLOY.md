@@ -8,6 +8,7 @@ How to produce shippable artifacts for each platform. The starter is unsigned an
 - **App icons:** Android adaptive icons, iOS asset catalog, Desktop application icon (per OS)
 - **App name:** Android `strings.xml`, iOS `CFBundleDisplayName`, Desktop `Window(title=...)`
 - **Bundle / application identifier:** `applicationId`/`namespace` (Android), `PRODUCT_BUNDLE_IDENTIFIER` (iOS), `packageName` (Desktop)
+- **Microphone permission strings:** iOS `NSMicrophoneUsageDescription` (in `iosApp/iosApp/Info.plist`); Android `RECORD_AUDIO` permission and `microphone` `uses-feature` (in `composeApp/src/androidMain/AndroidManifest.xml`). Both are required for the voice features and shipping without them either crashes the app (iOS) or silently disables the mic button (Android)
 
 The fork checklist for these is in [Fork Customization](FORK_CUSTOMIZATION.md).
 
@@ -46,26 +47,38 @@ buildTypes {
 
 ```proguard
 # Keep Compose Multiplatform / Kotlin/Native interop happy
--keep class com.xergioalex.kmptodoapp.** { *; }
+-keep class com.xergioalex.kmpaivoicechat.** { *; }
 -dontwarn org.jetbrains.compose.**
 
-# Add app-specific keep rules as you adopt libraries (Ktor, kotlinx-serialization, etc.)
+# Ktor (HTTP client used for the OpenAI call)
+-keep class io.ktor.** { *; }
+-dontwarn io.ktor.**
+-keep class kotlinx.coroutines.** { *; }
+
+# kotlinx-serialization — keep generated $serializer companions
+-keep,includedescriptorclasses class com.xergioalex.kmpaivoicechat.**$$serializer { *; }
+-keepclassmembers class com.xergioalex.kmpaivoicechat.** {
+    *** Companion;
+}
+-keepclasseswithmembers class com.xergioalex.kmpaivoicechat.** {
+    kotlinx.serialization.KSerializer serializer(...);
+}
 ```
 
 3. **Configure signing.** Create a release keystore (one-time):
 
 ```bash
-keytool -genkey -v -keystore release.keystore -alias kmptodoapp -keyalg RSA -keysize 2048 -validity 10000
+keytool -genkey -v -keystore release.keystore -alias kmpaivoicechat -keyalg RSA -keysize 2048 -validity 10000
 ```
 
 Store the keystore **outside the repo** and reference it via environment variables or `~/.gradle/gradle.properties`:
 
 ```properties
 # ~/.gradle/gradle.properties (NOT checked in)
-KMPTODOAPP_KEYSTORE_FILE=/Users/you/keys/kmptodoapp-release.keystore
-KMPTODOAPP_KEYSTORE_PASSWORD=...
-KMPTODOAPP_KEY_ALIAS=kmptodoapp
-KMPTODOAPP_KEY_PASSWORD=...
+KMPAICHAT_KEYSTORE_FILE=/Users/you/keys/kmpaivoicechat-release.keystore
+KMPAICHAT_KEYSTORE_PASSWORD=...
+KMPAICHAT_KEY_ALIAS=kmpaivoicechat
+KMPAICHAT_KEY_PASSWORD=...
 ```
 
 ```kotlin
@@ -73,10 +86,10 @@ KMPTODOAPP_KEY_PASSWORD=...
 android {
     signingConfigs {
         create("release") {
-            storeFile = file(providers.gradleProperty("KMPTODOAPP_KEYSTORE_FILE").get())
-            storePassword = providers.gradleProperty("KMPTODOAPP_KEYSTORE_PASSWORD").get()
-            keyAlias = providers.gradleProperty("KMPTODOAPP_KEY_ALIAS").get()
-            keyPassword = providers.gradleProperty("KMPTODOAPP_KEY_PASSWORD").get()
+            storeFile = file(providers.gradleProperty("KMPAICHAT_KEYSTORE_FILE").get())
+            storePassword = providers.gradleProperty("KMPAICHAT_KEYSTORE_PASSWORD").get()
+            keyAlias = providers.gradleProperty("KMPAICHAT_KEY_ALIAS").get()
+            keyPassword = providers.gradleProperty("KMPAICHAT_KEY_PASSWORD").get()
         }
     }
     buildTypes {
@@ -160,7 +173,7 @@ xcodebuild -exportArchive \
 
 ```bash
 ./gradlew :composeApp:packageDistributionForCurrentOS
-# Output (macOS): composeApp/build/compose/binaries/main/dmg/com.xergioalex.kmptodoapp-1.0.0.dmg
+# Output (macOS): composeApp/build/compose/binaries/main/dmg/com.xergioalex.kmpaivoicechat-1.0.0.dmg
 ```
 
 `packageReleaseDistributionForCurrentOS` is the optimized variant.
@@ -239,12 +252,24 @@ A reasonable starter pipeline:
 
 Add CI configs once you pick a provider. Document which providers you settled on in [Technologies](TECHNOLOGIES.md).
 
+## OpenAI key handling at release time
+
+The release pipeline must inject `OPENAI_API_KEY` exactly once, at build time, and never log it.
+
+- **Local builds:** `OPENAI_API_KEY` lives in `.env` (git-ignored)
+- **CI:** set the `OPENAI_API_KEY` environment variable from a CI secret. `composeApp/build.gradle.kts` falls back to the env var when `.env` is absent or doesn't define the key
+- **Don't** commit a release build that bakes a real key in — see [Security](SECURITY.md) for why this is demo-only and how to migrate to a backend proxy
+- **Rotate** the key immediately if a release artifact reaches a public download host. The committed `.env.example` should contain only the placeholder
+
 ## Deployment checklist
 
 - [ ] Version bumped (`versionCode`/`versionName` for Android, build number for iOS, `packageVersion` for Desktop)
 - [ ] Release notes drafted
-- [ ] Android: R8 enabled, ProGuard rules cover all reflection-using libraries, signing config in place
+- [ ] `OPENAI_API_KEY` injected from a CI secret (or rotated to a backend proxy — see [Security](SECURITY.md))
+- [ ] Android: R8 enabled, ProGuard rules cover Ktor + kotlinx-serialization, signing config in place
+- [ ] Android manifest declares `RECORD_AUDIO` and `INTERNET` and a `microphone` `uses-feature`
 - [ ] iOS: signing & capabilities set, build archived against an Apple Silicon Mac
+- [ ] iOS `Info.plist` declares `NSMicrophoneUsageDescription` (without it the app crashes the first time the mic is touched)
 - [ ] Desktop: signed and notarized for macOS/Windows
-- [ ] Web: bundle deployed with correct caching headers and MIME types
-- [ ] Smoke test the artifact on a real device/browser before announcing
+- [ ] Web: bundle deployed with correct caching headers and MIME types — and a backend proxy in place if the OpenAI call must work from the browser
+- [ ] Smoke test the artifact on a real device/browser before announcing — **including** sending a voice message and (Android/Desktop) opening a realtime session

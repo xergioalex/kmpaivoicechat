@@ -8,7 +8,54 @@ plugins {
     alias(libs.plugins.composeMultiplatform)
     alias(libs.plugins.composeCompiler)
     alias(libs.plugins.composeHotReload)
-    alias(libs.plugins.sqldelight)
+    alias(libs.plugins.kotlinSerialization)
+}
+
+// Read OPENAI_API_KEY from a top-level `.env` file (git-ignored, see .env.example).
+// Falls back to the OPENAI_API_KEY environment variable when running on CI.
+val openAiApiKey: String = run {
+    val envFile = rootProject.file(".env")
+    val fromEnv: String? = if (envFile.exists()) {
+        envFile.readLines()
+            .map { it.trim() }
+            .firstNotNullOfOrNull { line ->
+                if (line.isEmpty() || line.startsWith("#")) return@firstNotNullOfOrNull null
+                val idx = line.indexOf('=')
+                if (idx <= 0) return@firstNotNullOfOrNull null
+                val key = line.substring(0, idx).trim()
+                if (key != "OPENAI_API_KEY") return@firstNotNullOfOrNull null
+                line.substring(idx + 1).trim().trim('"', '\'')
+            }
+    } else null
+
+    fromEnv
+        ?: System.getenv("OPENAI_API_KEY")
+        ?: ""
+}
+
+// Generate a tiny BuildKonfig-style Kotlin file in commonMain so every target can read the key
+// from the same call site. The file is overwritten on every build, never checked into git.
+val generatedConfigDir = layout.buildDirectory.dir("generated/buildconfig/commonMain/kotlin")
+val generateBuildConfig by tasks.registering {
+    val outDir = generatedConfigDir
+    val key = openAiApiKey
+    inputs.property("openAiApiKey", key)
+    outputs.dir(outDir)
+    doLast {
+        val pkgDir = outDir.get().asFile.resolve("com/xergioalex/kmpaivoicechat/config")
+        pkgDir.mkdirs()
+        pkgDir.resolve("BuildConfig.kt").writeText(
+            """
+            package com.xergioalex.kmpaivoicechat.config
+
+            // Generated at build time from the project-root `.env` file (or the OPENAI_API_KEY env var).
+            // Do not edit by hand; do not commit a real key to source control.
+            internal object BuildConfig {
+                const val OPENAI_API_KEY: String = "$key"
+            }
+            """.trimIndent() + "\n"
+        )
+    }
 }
 
 kotlin {
@@ -31,10 +78,6 @@ kotlin {
             // is an internal name no end user sees. See docs/FORK_CUSTOMIZATION.md.
             baseName = "ComposeApp"
             isStatic = true
-            // SQLDelight's NativeSqliteDriver calls into libsqlite3 (system framework
-            // on iOS); tell the Kotlin/Native linker to link it so symbols like
-            // _sqlite3_open_v2 are resolved when Xcode links the app.
-            linkerOpts("-lsqlite3")
         }
     }
 
@@ -52,10 +95,14 @@ kotlin {
     }
 
     sourceSets {
+        commonMain {
+            kotlin.srcDir(generatedConfigDir)
+        }
         androidMain.dependencies {
             implementation(libs.compose.uiToolingPreview)
             implementation(libs.androidx.activity.compose)
-            implementation(libs.sqldelight.driver.android)
+            implementation(libs.androidx.core.ktx)
+            implementation(libs.ktor.client.okhttp)
         }
         commonMain.dependencies {
             implementation(libs.compose.runtime)
@@ -68,49 +115,48 @@ kotlin {
             implementation(libs.androidx.lifecycle.viewmodelCompose)
             implementation(libs.androidx.lifecycle.runtimeCompose)
             implementation(libs.kotlinx.coroutinesCore)
-            implementation(libs.kotlinx.datetime)
-            implementation(libs.multiplatformSettings)
-            implementation(libs.sqldelight.runtime)
-            implementation(libs.sqldelight.coroutines)
+            implementation(libs.kotlinx.serialization.json)
+            implementation(libs.ktor.client.core)
+            implementation(libs.ktor.client.contentNegotiation)
+            implementation(libs.ktor.serialization.json)
+            implementation(libs.ktor.client.logging)
+            implementation(libs.ktor.client.websockets)
         }
         commonTest.dependencies {
             implementation(libs.kotlin.test)
+            implementation(libs.kotlinx.coroutines.test)
         }
-        val nonWebMain by creating { dependsOn(commonMain.get()) }
-        androidMain.get().dependsOn(nonWebMain)
-        iosMain.get().dependsOn(nonWebMain)
-        jvmMain.get().dependsOn(nonWebMain)
         iosMain.dependencies {
-            implementation(libs.sqldelight.driver.native)
+            implementation(libs.ktor.client.darwin)
         }
         jvmMain.dependencies {
             implementation(compose.desktop.currentOs)
             implementation(libs.kotlinx.coroutinesSwing)
-            implementation(libs.sqldelight.driver.sqlite)
+            implementation(libs.ktor.client.cio)
+        }
+        jsMain.dependencies {
+            implementation(libs.ktor.client.js)
+        }
+        wasmJsMain.dependencies {
+            implementation(libs.ktor.client.js)
         }
     }
 }
 
-sqldelight {
-    databases {
-        create("TodoDatabase") {
-            packageName.set("com.xergioalex.kmptodoapp.db")
-            srcDirs.setFrom("src/nonWebMain/sqldelight")
-            generateAsync.set(false)
-        }
-    }
+tasks.withType(org.jetbrains.kotlin.gradle.tasks.KotlinCompilationTask::class).configureEach {
+    dependsOn(generateBuildConfig)
 }
 
 android {
     // FORK-RENAME: namespace must match the Kotlin package; both change together when forking.
     // See docs/FORK_CUSTOMIZATION.md.
-    namespace = "com.xergioalex.kmptodoapp"
+    namespace = "com.xergioalex.kmpaivoicechat"
     compileSdk = libs.versions.android.compileSdk.get().toInt()
 
     defaultConfig {
         // FORK-RENAME: applicationId is the Play Store identity. NEVER change after publishing.
         // Pick the final value before your first Play upload. See docs/FORK_CUSTOMIZATION.md.
-        applicationId = "com.xergioalex.kmptodoapp"
+        applicationId = "com.xergioalex.kmpaivoicechat"
         minSdk = libs.versions.android.minSdk.get().toInt()
         targetSdk = libs.versions.android.targetSdk.get().toInt()
         versionCode = 1
@@ -140,12 +186,12 @@ compose.desktop {
     application {
         // FORK-RENAME: mainClass must match the Kotlin package of jvmMain/main.kt.
         // See docs/FORK_CUSTOMIZATION.md.
-        mainClass = "com.xergioalex.kmptodoapp.MainKt"
+        mainClass = "com.xergioalex.kmpaivoicechat.MainKt"
 
         nativeDistributions {
             targetFormats(TargetFormat.Dmg, TargetFormat.Msi, TargetFormat.Deb)
             // FORK-RENAME: packageName is the desktop installer identifier.
-            packageName = "com.xergioalex.kmptodoapp"
+            packageName = "com.xergioalex.kmpaivoicechat"
             packageVersion = "1.0.0"
         }
     }

@@ -8,11 +8,23 @@ When multiple AI assistants share this codebase — sometimes in parallel, often
 |---|---|
 | Mandatory rules | [`AGENTS.md`](../AGENTS.md) |
 | Coding conventions | [`docs/STANDARDS.md`](STANDARDS.md) |
+| Voice subsystem contract | [`docs/ARCHITECTURE.md`](ARCHITECTURE.md#voice-subsystem) |
+| Realtime websocket contract | [`docs/ARCHITECTURE.md`](ARCHITECTURE.md#realtime-websocket) |
 | Skills (slash commands) | [`.claude/skills/`](../.claude/skills/) |
 | Agents (specialized personas) | [`.claude/agents/`](../.claude/agents/) |
 | Per-skill catalog | [`.claude/README.md`](../.claude/README.md) |
 
 Every agent reads `AGENTS.md` first. When `AGENTS.md` changes, **all** agents inherit the new rule on their next session — no per-tool config needed.
+
+### Orientation map
+
+| Package | Lives in | Owns |
+|---|---|---|
+| `chat/` | `commonMain` | Text chat ViewModel, OpenAI HTTP services (chat + transcription), DTOs |
+| `realtime/` | `commonMain` | Realtime websocket client + ViewModel + sealed event DTOs |
+| `voice/` | `commonMain` | Plain interfaces for mic capture / PCM stream / playback / permission, plus helpers (`WavWriter`, `Base64Audio`) |
+| `ui/` | `commonMain` | `ChatScreen`, `RealtimeVoiceScreen`, `ChatBubble`, theme |
+| `voice/<platform>*` | `androidMain` / `iosMain` / `jvmMain` / `jsMain` / `wasmJsMain` | Concrete `AudioRecorder` / `PcmAudio*` / `MicrophonePermission` per platform. iOS realtime classes and all Web audio classes are stubs in v1 |
 
 ## Agent roster
 
@@ -70,7 +82,7 @@ Avoid concurrent edits to the same file. If parallelism is needed:
 | Two agents bump the same dependency to different versions | Pick the higher version; rerun `./gradlew :composeApp:assemble :composeApp:allTests` |
 | Two agents add unrelated `expect`/`actual` pairs | Both keep their work; one merges first, the other rebases |
 | One agent edits `AGENTS.md`, another edits a doc that mirrors it | The `AGENTS.md` rule wins; update the doc to match |
-| Two agents disagree on architecture (e.g., a screen's state lives in a `ViewModel` vs in the composable) | Default to ViewModel for screen-scoped state — it's the [STANDARDS.md](STANDARDS.md) rule. If the rule is wrong, fix the standard first, then the code |
+| Two agents disagree on architecture (e.g., chat state lives in a `ViewModel` vs in the composable) | Default to ViewModel for screen-scoped state — `ChatViewModel` is the canonical example, and it's the [STANDARDS.md](STANDARDS.md) rule. If the rule is wrong, fix the standard first, then the code |
 
 ## When in doubt
 

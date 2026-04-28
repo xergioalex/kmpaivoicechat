@@ -1,16 +1,20 @@
 # Running the App
 
-How to run KMPTodoApp on every target. Each section explains what to do, why it works, and how to confirm the app actually launched.
+How to run KMP AI Voice Chat on every target. Each section explains what to do, why it works, and how to confirm the app actually launched.
 
 If you haven't installed your tools yet, start with [Environment Setup](ENVIRONMENT_SETUP.md). For raw Gradle task references see [`../DEVELOPMENT_COMMANDS.md`](../DEVELOPMENT_COMMANDS.md). For per-platform internals see [`../PLATFORMS.md`](../PLATFORMS.md).
 
-What the starter shows when it runs correctly: a button labeled **Click me!**, a Compose Multiplatform logo, and a greeting like:
+What KMP AI Voice Chat shows when it runs correctly: a chat screen with the prompt **"Ask anything by text or voice to start the conversation."**, a text input bar with a send button, a **microphone button** (when input is blank, on Android/iOS/Desktop), and a top-bar action that opens the **realtime voice screen** (Android/Desktop only — iOS realtime is a stub in v1). Type a message, press send, and an assistant reply should arrive in a few seconds (Android, iOS, Desktop only — see [Web caveat](#web-caveat) below).
 
-```text
-Compose: Hello, Android 36!     (or iOS / JVM / JS / Wasm)
-```
+If the send button surfaces an error like *"Missing OpenAI API key"*, you haven't configured `.env` yet — see [Environment Setup → Configure your OpenAI API key](ENVIRONMENT_SETUP.md#configure-your-openai-api-key).
 
-That string is built from `commonMain` plus the target's `actual fun getPlatform()` — seeing the right platform name confirms the shared/native bridge works.
+### First time you tap the mic button
+
+The first time you tap the microphone button on Android or iOS, the OS asks for permission to use the microphone. **Tap "Allow"** (or "Allow only while using the app") — the app stores the recording locally just long enough to upload it to OpenAI's transcription endpoint, then discards it. If you tap "Deny", the chat surfaces *"Microphone permission was not granted."* and the mic button does nothing until you re-grant permission in system settings.
+
+On macOS, the JVM build triggers a system permission dialog the first time it touches `javax.sound.sampled` — approve once and the grant survives subsequent launches. There is no in-app prompt because the desktop build uses `AlwaysGrantedMicrophonePermission` (the OS handles consent at the JVM level).
+
+iOS realtime voice chat is **not available in v1** — `IosPcmAudioStream` and `IosPcmAudioPlayer` are stubs. The "open realtime" affordance hides itself when the realtime client is null. See [Platforms → iOS → Voice](../PLATFORMS.md#voice-ios).
 
 ---
 
@@ -31,17 +35,17 @@ Or from the terminal — boot an emulator first, then:
 
 ```bash
 ./gradlew :composeApp:installDebug
-adb shell monkey -p com.xergioalex.kmptodoapp -c android.intent.category.LAUNCHER 1
+adb shell monkey -p com.xergioalex.kmpaivoicechat -c android.intent.category.LAUNCHER 1
 ```
 
 ### What you should see
 
-The starter screen with `Compose: Hello, Android 36!` (or whatever API level the emulator is on).
+The chat screen with the empty state and an input bar. Type a message and confirm a reply comes back from OpenAI.
 
 ### Verify
 
 ```bash
-adb logcat | grep -i kmptodoapp
+adb logcat | grep -i kmpaivoicechat
 ```
 
 Or just check the running window. If the build fails, see [Troubleshooting → Gradle / build issues](TROUBLESHOOTING.md#gradle-fails-with-what-went-wrong-26).
@@ -70,7 +74,7 @@ In Android Studio's device dropdown the phone now appears by model name. Select 
 
 ### What you should see
 
-The starter app installed and launched on your phone.
+The chat app installed and launched on your phone, showing the empty state and ready to accept input.
 
 ### Tips
 
@@ -107,7 +111,7 @@ The first build is slow — Gradle has to produce the `ComposeApp` framework bef
 
 ### What you should see
 
-The starter app inside the simulator window with `Compose: Hello, iOS …`.
+The chat UI inside the simulator window. Send a message and confirm OpenAI replies.
 
 ### If the first build fails with a Java error
 
@@ -167,7 +171,7 @@ The fastest UI inner-loop. Compose Hot Reload lets you change a composable and s
 
 ### What you should see
 
-A native desktop window titled *KMPTodoApp* with the starter UI and `Compose: Hello, Java …`.
+A native desktop window titled *KMP AI Voice Chat* with the chat UI. Send a message and confirm OpenAI replies.
 
 ### Iterate
 
@@ -185,10 +189,14 @@ Output lands in `composeApp/build/compose/binaries/` — `.dmg` on macOS, `.msi`
 
 ## 6. Web
 
-KMPTodoApp ships two web targets:
+KMP AI Voice Chat ships two web targets:
 
 - **Wasm (preferred)** — faster, smaller, modern. Requires a recent browser (Chrome 119+, Firefox 120+, Safari 18.2+).
 - **JS (fallback)** — slower and larger, but works on older browsers.
+
+### Web caveat
+
+The web targets compile and render the chat UI, but **direct calls to `https://api.openai.com` fail** because of CORS (and the API key would be visible in dev tools anyway). Until you add a same-origin backend proxy, sending a message on web returns an error. Use Android, iOS, or Desktop to verify the OpenAI integration. See [Security → Web limitations](../SECURITY.md).
 
 ### Run the Wasm dev server
 
@@ -208,7 +216,7 @@ Same idea, on `http://localhost:8080`.
 
 ### What you should see
 
-The starter UI rendered in the browser tab with `Compose: Hello, Web with Kotlin/Wasm` (or `…/JS`).
+The chat UI rendered in the browser tab. Sending a message will show a CORS error in dev tools — that's expected in v1.
 
 ### Production bundles
 

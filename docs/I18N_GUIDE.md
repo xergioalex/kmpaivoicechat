@@ -1,6 +1,6 @@
 # Internationalization (i18n)
 
-How to localize KMPTodoApp. The app uses **Compose Multiplatform resources** — the same API works on every target, no per-platform string handling needed.
+How to localize KMP AI Voice Chat. The app uses **Compose Multiplatform resources** — the same API works on every target, no per-platform string handling needed.
 
 ## Where strings live
 
@@ -18,40 +18,78 @@ Locale qualifiers follow the standard [BCP-47](https://en.wikipedia.org/wiki/IET
 
 ## Authoring a string
 
-`composeApp/src/commonMain/composeResources/values/strings.xml`:
+`composeApp/src/commonMain/composeResources/values/strings.xml` (current contents):
 
 ```xml
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">KMPTodoApp</string>
-    <string name="welcome_message">Hello, %1$s!</string>
-    <string name="task_count">You have %1$d tasks</string>
+    <string name="app_title">KMP AI Voice Chat</string>
+
+    <string name="chat_empty_state">Ask anything by text or voice to start the conversation.</string>
+    <string name="chat_input_hint">Type a message…</string>
+    <string name="chat_send">Send</string>
+    <string name="chat_demo_warning">Demo-only: API key is stored locally for development.</string>
+    <string name="chat_record_start">Record voice message</string>
+    <string name="chat_record_stop">Stop recording and send</string>
+    <string name="chat_record_cancel">Cancel recording</string>
+    <string name="chat_recording_label">Listening…</string>
+    <string name="chat_transcribing">Transcribing audio…</string>
+    <string name="chat_open_realtime">Open realtime voice chat</string>
+    <string name="chat_close_realtime">Close realtime</string>
+
+    <string name="realtime_title">Realtime voice</string>
+    <string name="realtime_status_idle">Tap to start the conversation</string>
+    <string name="realtime_status_connecting">Connecting…</string>
+    <string name="realtime_status_listening">Listening — speak naturally</string>
+    <string name="realtime_status_speaking">Assistant is speaking…</string>
+    <string name="realtime_status_thinking">Thinking…</string>
+    <string name="realtime_status_error">Disconnected</string>
+    <string name="realtime_action_start">Start</string>
+    <string name="realtime_action_stop">Stop</string>
+    <string name="realtime_unsupported">Realtime voice is only available on Android, iOS and Desktop.</string>
+
+    <string name="error_missing_api_key">Missing OpenAI API key. Please configure it before running the demo.</string>
+    <string name="error_microphone_permission">Microphone permission was not granted.</string>
+    <string name="error_generic">Something went wrong while contacting OpenAI. Please try again.</string>
+    <string name="error_api">OpenAI returned an error. Check your API key or model configuration.</string>
 </resources>
 ```
 
-`values-es/strings.xml`:
+`values-es/strings.xml` mirrors the same keys with Spanish translations. **Every key in `values/` must exist in every other locale** — missing keys silently fall back to the default and create a mixed-language UI.
 
-```xml
-<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <string name="app_name">KMPTodoApp</string>
-    <string name="welcome_message">¡Hola, %1$s!</string>
-    <string name="task_count">Tienes %1$d tareas</string>
-</resources>
-```
+### Voice / realtime string keys — quick reference
+
+When you add a new locale, the voice features need translations for:
+
+| Key | Used in |
+|---|---|
+| `chat_record_start` | Mic button content description (`ChatScreen`) |
+| `chat_record_stop` | "Stop and send" affordance during recording |
+| `chat_record_cancel` | Cancel-recording affordance |
+| `chat_recording_label` | Label inside the recording bar |
+| `chat_transcribing` | Status while the transcription request is in flight |
+| `chat_open_realtime` | Top-bar action that opens `RealtimeVoiceScreen` |
+| `chat_close_realtime` | Top-bar action that closes the realtime screen |
+| `realtime_title` | App-bar title on the realtime screen |
+| `realtime_status_idle` / `_connecting` / `_listening` / `_speaking` / `_thinking` / `_error` | Status under the animated voice orb (matches `RealtimeUiState.status`) |
+| `realtime_action_start` / `_stop` | Primary button on the realtime screen |
+| `realtime_unsupported` | Shown on platforms where the realtime client is null (e.g., iOS, Web) |
+| `error_microphone_permission` | Error state when `MicrophonePermission.ensureGranted()` returns `false` |
 
 ## Reading a string in a composable
 
 ```kotlin
 import org.jetbrains.compose.resources.stringResource
-import kmptodoapp.composeapp.generated.resources.Res
-import kmptodoapp.composeapp.generated.resources.welcome_message
+import kmpaivoicechat.composeapp.generated.resources.Res
+import kmpaivoicechat.composeapp.generated.resources.chat_input_hint
 
 @Composable
-fun WelcomeBanner(name: String) {
-    Text(stringResource(Res.string.welcome_message, name))
+fun ChatInputHint() {
+    Text(stringResource(Res.string.chat_input_hint))
 }
 ```
+
+The generated package is `kmpaivoicechat.composeapp.generated.resources` — derived from `rootProject.name = "KMPAIVoiceChat"` in `settings.gradle.kts` (lowercased). Renaming the project changes this package; see [Fork Customization](FORK_CUSTOMIZATION.md).
 
 The generated `Res.string.<name>` accessors are produced at build time from `strings.xml`. Underscores stay; the file extension is stripped.
 
@@ -61,12 +99,12 @@ When you need a string in a `ViewModel` or repository:
 
 ```kotlin
 import org.jetbrains.compose.resources.getString
-import kmptodoapp.composeapp.generated.resources.Res
-import kmptodoapp.composeapp.generated.resources.welcome_message
+import kmpaivoicechat.composeapp.generated.resources.Res
+import kmpaivoicechat.composeapp.generated.resources.error_generic
 
-class MyViewModel : ViewModel() {
-    suspend fun greet(name: String): String =
-        getString(Res.string.welcome_message, name)
+class ChatViewModel : ViewModel() {
+    suspend fun describeError(): String =
+        getString(Res.string.error_generic)
 }
 ```
 
@@ -77,9 +115,9 @@ class MyViewModel : ViewModel() {
 Compose Multiplatform supports plural strings as of the 1.6+ resource pipeline. Define in `values/strings.xml`:
 
 ```xml
-<plurals name="task_count">
-    <item quantity="one">You have %1$d task</item>
-    <item quantity="other">You have %1$d tasks</item>
+<plurals name="message_count">
+    <item quantity="one">%1$d message</item>
+    <item quantity="other">%1$d messages</item>
 </plurals>
 ```
 
@@ -87,10 +125,10 @@ Read:
 
 ```kotlin
 import org.jetbrains.compose.resources.pluralStringResource
-import kmptodoapp.composeapp.generated.resources.Res
-import kmptodoapp.composeapp.generated.resources.task_count
+import kmpaivoicechat.composeapp.generated.resources.Res
+import kmpaivoicechat.composeapp.generated.resources.message_count
 
-Text(pluralStringResource(Res.plurals.task_count, count, count))
+Text(pluralStringResource(Res.plurals.message_count, count, count))
 ```
 
 The `quantity` keys follow [CLDR rules](https://cldr.unicode.org/index/cldr-spec/plural-rules) (`zero`, `one`, `two`, `few`, `many`, `other`).

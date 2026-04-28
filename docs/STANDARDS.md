@@ -1,6 +1,6 @@
 # Standards
 
-Canonical coding rules for KMPTodoApp. Every contributor (human or agent) must follow these. The IDE's Kotlin formatter (`kotlin.code.style=official`) handles most details — these standards cover the things the formatter cannot decide for you.
+Canonical coding rules for KMP AI Voice Chat. Every contributor (human or agent) must follow these. The IDE's Kotlin formatter (`kotlin.code.style=official`) handles most details — these standards cover the things the formatter cannot decide for you.
 
 ## Language
 
@@ -11,30 +11,51 @@ Canonical coding rules for KMPTodoApp. Every contributor (human or agent) must f
 
 | Element | Convention | Example |
 |---|---|---|
-| Package | `lowercase.dotted` | `com.xergioalex.kmptodoapp.tasks` |
-| File | Matches main declaration, `PascalCase.kt` | `TaskListViewModel.kt` |
+| Package | `lowercase.dotted` | `com.xergioalex.kmpaivoicechat.chat` |
+| File | Matches main declaration, `PascalCase.kt` | `ChatViewModel.kt` |
 | Platform `actual` file | `Foo.<platform>.kt` | `Platform.android.kt` |
-| Class / interface / object | `PascalCase` | `TaskRepository` |
-| Composable function | `PascalCase` (treat like a class) | `TaskList()` |
-| Top-level function (non-composable) | `camelCase` | `formatRelativeTime()` |
-| Constant (compile-time) | `SCREAMING_SNAKE_CASE` | `const val MAX_TITLE_LENGTH = 120` |
-| Test method | `camelCase` describing behavior, no backticks unless the test runner is JVM-only | `returnsEmptyListWhenNoTasks` |
+| Class / interface / object | `PascalCase` | `OpenAIChatService` |
+| Composable function | `PascalCase` (treat like a class) | `ChatScreen()` |
+| Top-level function (non-composable) | `camelCase` | `createHttpClient()` |
+| Constant (compile-time) | `SCREAMING_SNAKE_CASE` | `const val OPENAI_MODEL = "gpt-4.1-mini"` |
+| Test method | `camelCase` describing behavior, no backticks unless the test runner is JVM-only | `parsesAssistantOutputText` |
 
 When the test target is JVM/Android only, backtick-style names are fine: `` `returns empty list when no tasks` ``. Avoid them in `commonTest` because some Kotlin/Native and Wasm runners reject backticked identifiers.
 
 ## Package layout
 
-Single root package: `com.xergioalex.kmptodoapp`. Subpackages by **feature**, not by layer:
+Single root package: `com.xergioalex.kmpaivoicechat`. Subpackages by **feature**, not by layer:
 
 ```
-com.xergioalex.kmptodoapp
-├── tasks/                 # Task list feature
-│   ├── TaskListScreen.kt
-│   ├── TaskListViewModel.kt
-│   ├── TaskRepository.kt
-│   └── Task.kt
-├── settings/              # Settings feature
-└── core/                  # Cross-cutting building blocks (theme, navigation, util)
+com.xergioalex.kmpaivoicechat
+├── chat/                  # Text chat + voice-message hooks
+│   ├── ChatRole.kt
+│   ├── ChatMessage.kt
+│   ├── ChatUiState.kt
+│   ├── ChatViewModel.kt
+│   ├── HttpClientFactory.kt
+│   ├── OpenAIChatService.kt
+│   ├── OpenAITranscriptionService.kt
+│   ├── OpenAIConfig.kt
+│   └── OpenAIModels.kt
+├── realtime/              # Realtime voice (websocket)
+│   ├── RealtimeEvents.kt
+│   ├── RealtimeVoiceClient.kt
+│   └── RealtimeVoiceViewModel.kt
+├── voice/                 # Audio capture / playback / permission contracts
+│   ├── AudioRecorder.kt           (interface)
+│   ├── PcmAudioStream.kt          (interface)
+│   ├── PcmAudioPlayer.kt          (interface)
+│   ├── MicrophonePermission.kt    (interface + AlwaysGrantedMicrophonePermission)
+│   ├── RecordedAudio.kt
+│   ├── WavWriter.kt
+│   └── Base64Audio.kt
+├── ui/                    # Composables and theme
+│   ├── ChatScreen.kt
+│   ├── ChatBubble.kt
+│   ├── RealtimeVoiceScreen.kt
+│   └── theme/AppTheme.kt
+└── config/                # BuildConfig.kt (generated at build time)
 ```
 
 Avoid generic top-level buckets like `models/`, `utils/`, `viewmodels/` — they rot fast.
@@ -45,26 +66,68 @@ Avoid generic top-level buckets like `models/`, `utils/`, `viewmodels/` — they
 2. **Provide an `actual` for every active target.** A missing `actual` only fails the build for that target — easy to miss until release.
 3. **Filename:** `Foo.<platform>.kt` for the file containing the `actual` (e.g., `Clock.android.kt`). The `platform` token matches the source set: `android`, `ios`, `jvm`, `js`, `wasmJs`.
 4. **Smallest possible surface.** Prefer `expect fun nowMillis(): Long` over `expect class Clock { ... }` with five methods. Each `expect` is a maintenance tax × number of targets.
-5. **Prefer multiplatform libraries over hand-rolled `expect`.** Need a clock? Use `kotlinx-datetime`. Need IO? Use `okio` or `kotlinx-io`. Need a network client? Use Ktor. Custom `expect`/`actual` is a last resort.
+5. **Prefer multiplatform libraries over hand-rolled `expect`.** Need a clock? Use `kotlinx-datetime`. Need a network client? Use **Ktor** (this app's canonical example — see `chat/HttpClientFactory.kt`). Need IO? Use `okio` or `kotlinx-io`. Custom `expect`/`actual` is a last resort.
 6. **Never declare `actual` in `commonMain`.** That's a Kotlin compiler error and confuses tools.
 
 ```kotlin
-// commonMain/storage/Settings.kt
-expect class Settings {
-    fun getString(key: String): String?
-    fun setString(key: String, value: String)
+// commonMain/Platform.kt
+interface Platform {
+    val name: String
+}
+expect fun getPlatform(): Platform
+```
+
+```kotlin
+// androidMain/Platform.android.kt
+class AndroidPlatform : Platform {
+    override val name: String = "Android ${android.os.Build.VERSION.SDK_INT}"
+}
+actual fun getPlatform(): Platform = AndroidPlatform()
+```
+
+## Audio classes (plain interfaces, not `expect`/`actual`)
+
+The voice subsystem (`voice/AudioRecorder`, `voice/PcmAudioStream`, `voice/PcmAudioPlayer`, `voice/MicrophonePermission`) is the **exception** to "use `expect`/`actual` for platform integrations". These are plain Kotlin interfaces in `commonMain/voice/` with per-platform concrete classes wired through `AppContainer`.
+
+**Why:** Android's implementations need a `Context` in their constructor (for `AudioRecord` and `AudioTrack`). With `expect class`, the constructor signature must match across every target — and `Context` doesn't exist in `commonMain`. Hand-rolling `expect fun createAudioRecorder(...): AudioRecorder` would still leak the per-platform parameter shape into `commonMain`. The interface approach lets each platform construct its concrete class with whatever parameters it needs, then inject the resulting `AudioRecorder` into `AppContainer`. The `commonMain` consumer (`ChatViewModel`, `RealtimeVoiceViewModel`) only ever sees the interface.
+
+```kotlin
+// commonMain/voice/AudioRecorder.kt
+interface AudioRecorder {
+    suspend fun start()
+    suspend fun stop(): RecordedAudio
+    fun cancel()
 }
 ```
 
 ```kotlin
-// androidMain/storage/Settings.android.kt
-actual class Settings(private val prefs: SharedPreferences) {
-    actual fun getString(key: String): String? = prefs.getString(key, null)
-    actual fun setString(key: String, value: String) {
-        prefs.edit().putString(key, value).apply()
-    }
+// androidMain/voice/AndroidAudioRecorder.kt
+class AndroidAudioRecorder(private val context: Context) : AudioRecorder {
+    // Uses android.media.AudioRecord (PCM16 16 kHz) → WavWriter → RecordedAudio
 }
 ```
+
+```kotlin
+// AppContainer.kt — every voice / realtime field is nullable so a text-only build still works
+data class AppContainer(
+    val chatService: OpenAIChatService,
+    val transcriptionService: OpenAITranscriptionService? = null,
+    val audioRecorder: AudioRecorder? = null,
+    val microphonePermission: MicrophonePermission? = null,
+    val pcmAudioStream: PcmAudioStream? = null,
+    val pcmAudioPlayer: PcmAudioPlayer? = null,
+    val realtimeClient: RealtimeVoiceClient? = null,
+)
+```
+
+Use this pattern when:
+
+- The platform implementation requires constructor parameters that don't exist in `commonMain` (`Context`, `UIWindow`, etc.)
+- The feature is optional — some targets can ship without it (the Web target ships without voice; the iOS target ships without realtime)
+
+Do **not** use this pattern as a way to dodge `expect`/`actual` for things that fit cleanly into a fixed signature — `expect fun getPlatform(): Platform` is still the right shape for `Platform.kt`.
+
+See [Architecture → Voice subsystem](ARCHITECTURE.md#voice-subsystem) for the full data flow.
 
 ## Composables
 
@@ -77,9 +140,8 @@ actual class Settings(private val prefs: SharedPreferences) {
 
 ```kotlin
 @Composable
-fun TaskRow(
-    task: Task,
-    onToggle: (Task) -> Unit,
+fun ChatBubble(
+    message: ChatMessage,
     modifier: Modifier = Modifier,
 ) {
     // ... no fetching, no IO, no side effects beyond LaunchedEffect when needed
@@ -90,7 +152,7 @@ fun TaskRow(
 
 - Order matters. Apply `padding` before `background` to avoid coloring the padding; apply `clip` before `background` so the background respects the clip.
 - Prefer `start`/`end` over `left`/`right` to support RTL.
-- Use `Modifier.testTag("foo")` for UI tests; namespace tags with the screen (`task-list:add-button`).
+- Use `Modifier.testTag("foo")` for UI tests; namespace tags with the screen (`chat:send-button`).
 
 ## State and side effects
 
@@ -108,7 +170,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import com.xergioalex.kmptodoapp.core.theme.AppTheme
+import com.xergioalex.kmpaivoicechat.ui.theme.AppTheme
 ```
 
 If your IDE reformats imports differently, your IDE has the wrong style — set "Code Style: Kotlin → Set from… → Kotlin style guide".
@@ -159,14 +221,14 @@ The starter doesn't ship a multiplatform logger. Use `println` while bootstrappi
 
 See [Testing Guide](TESTING_GUIDE.md). Standards summary:
 
-- Tests in `commonTest` use `kotlin.test` only
-- Test class name = production class name + `Test` (`TaskRepository` → `TaskRepositoryTest`)
+- Tests in `commonTest` use `kotlin.test` (and `kotlinx-coroutines-test` for suspending code)
+- Test class name = production class name + `Test` (`ChatViewModel` → `ChatViewModelTest`)
 - One behavior per test method
 - Arrange / Act / Assert structure with blank lines separating sections
 
 ## Build hygiene
 
-- Don't commit `local.properties`, `*.iml`, `xcuserdata/`, `.idea/`, or `.gradle/`
+- Don't commit `local.properties`, `.env`, `*.iml`, `xcuserdata/`, `.idea/`, or `.gradle/`
 - Don't add a dependency that resolves only on one target unless it's wired into the matching platform source set
 - Don't disable lint or warnings to silence a problem — fix the root cause
 - Don't use `-PskipKotlinNativeBuild` or similar tricks unless the corresponding doc page explains why

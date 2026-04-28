@@ -19,14 +19,13 @@ A type is **stable** if Compose can compare its instances cheaply and trust they
 A type is **unstable** if any property is `var`, or it contains a non-stable type (collections by default).
 
 ```kotlin
-data class Task(
-    val id: String,
-    val title: String,
-    val done: Boolean,
+data class ChatMessage(
+    val role: ChatRole,
+    val content: String,
 )   // ✅ stable
 
-data class TaskList(
-    var items: List<Task>,
+data class ChatHistory(
+    var messages: List<ChatMessage>,
 )   // ❌ unstable — `var` and `List` is unstable by default
 ```
 
@@ -36,7 +35,7 @@ When the compiler can't infer stability:
 
 ```kotlin
 @Immutable
-data class TaskList(val items: List<Task>)
+data class ChatHistory(val messages: List<ChatMessage>)
 ```
 
 `@Immutable` is a contract — you're promising Compose the type never changes. `@Stable` is weaker — instances are comparable but may change in stability-tracked ways.
@@ -77,8 +76,8 @@ val formatted = remember(timestamp) { formatRelative(timestamp) }
 
 ```kotlin
 LazyColumn {
-    items(tasks, key = { it.id }, contentType = { "task" }) { task ->
-        TaskRow(task)
+    items(messages, key = { it.id }, contentType = { it.role.name }) { message ->
+        ChatBubble(message)
     }
 }
 ```
@@ -112,6 +111,17 @@ Then `./gradlew :composeApp:compileKotlinJvm` and inspect `composeApp/build/comp
 - **Use `viewModelScope`** so coroutines cancel with the screen
 - **Avoid `MutableState` from a non-UI thread** — Compose state updates are not thread-safe; use `Snapshot.withMutableSnapshot { }` or marshal to the UI thread
 
+## Voice / audio
+
+The voice subsystem sits between the user's mic and `viewModelScope`. A few rules keep it cheap and responsive:
+
+- **Never call `AudioRecorder.start()` / `stop()` / `PcmAudioStream.start()` from the main thread.** These methods are `suspend` and must run on a background dispatcher (the implementations marshal blocking JNI / `AudioRecord` calls to `Dispatchers.IO` internally; if you wrap them, preserve that)
+- **Realtime PCM chunks are small (~1–4 KB each at 24 kHz mono).** Don't buffer the entire stream — emit chunks straight to the websocket and forget them
+- **`PcmAudioPlayer.playChunk` should be non-blocking from the caller's perspective.** Implementations enqueue the chunk and return immediately; the actual write to `AudioTrack` / `SourceDataLine` happens on a dedicated audio thread
+- **Recording bar UI updates `recordingMillis` once per ~100 ms.** Reading it at the smallest composable that needs it (the `Text` showing the elapsed timer) avoids re-rendering the whole composer every tick
+- **Don't allocate per-chunk in the realtime loop.** Reuse `ByteArray` buffers where possible — at 24 kHz the loop runs ~25 times per second over multi-minute sessions, so allocations add up
+- **Web stubs throw `AudioRecorderException` synchronously.** Catch and surface a "voice unavailable" error in `ChatUiState`; don't let it propagate as a crash
+
 ## Android specifics
 
 ### R8 / ProGuard for release
@@ -131,7 +141,7 @@ buildTypes {
 }
 ```
 
-Add `composeApp/proguard-rules.pro` with rules for any reflection-using libraries (Ktor, kotlinx-serialization, etc.). See [Build & Deploy → Android](BUILD_DEPLOY.md#android).
+Add `composeApp/proguard-rules.pro` with keep rules for the libraries this app uses via reflection — **Ktor** and **kotlinx-serialization** in particular. See [Build & Deploy → Android](BUILD_DEPLOY.md#android) for the full snippet.
 
 ### Baseline profiles
 
@@ -165,8 +175,9 @@ ls -lh composeApp/build/dist/wasmJs/productionExecutable/
 The Wasm output is usually a few MB. To shrink:
 
 - Don't pull in JVM-heavy libraries unless they have small Wasm targets
-- Strip unused Compose components — the `material3` artifact is large but tree-shakes; the same is not true of `material-icons-extended`
+- Strip unused Compose components — the `material3` artifact is large but tree-shakes; the same is not true of `material-icons-extended` (the demo uses `material-icons-core` only)
 - Enable Brotli compression at your CDN
+- Ktor's `Logging` plugin pulls in extra code — disable or downgrade to `LogLevel.NONE` for production web builds
 
 ### Caching
 

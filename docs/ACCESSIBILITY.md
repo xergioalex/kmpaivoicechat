@@ -26,10 +26,10 @@ Every `Image` and `Icon` must have a `contentDescription`. Choose:
 - **Icon-only button:** the icon's `contentDescription` IS the button's accessible name
 
 ```kotlin
-IconButton(onClick = onDelete) {
+IconButton(onClick = onSend) {
     Icon(
-        imageVector = Icons.Default.Delete,
-        contentDescription = stringResource(Res.string.delete_task),
+        imageVector = Icons.Default.Send,
+        contentDescription = stringResource(Res.string.chat_send),
     )
 }
 ```
@@ -71,10 +71,10 @@ Use `Modifier.semantics { ... }` for custom components:
 ```kotlin
 Box(
     modifier = Modifier
-        .clickable(onClickLabel = stringResource(Res.string.expand_task)) { onToggle() }
+        .clickable(onClickLabel = stringResource(Res.string.chat_send)) { onSend() }
         .semantics {
             role = Role.Button
-            stateDescription = if (expanded) "Expanded" else "Collapsed"
+            stateDescription = if (isLoading) "Sending" else "Ready"
         }
 )
 ```
@@ -93,7 +93,7 @@ Mark headings so screen readers can navigate:
 
 ```kotlin
 Text(
-    text = "Today's Tasks",
+    text = stringResource(Res.string.app_title),
     style = MaterialTheme.typography.headlineMedium,
     modifier = Modifier.semantics { heading() }
 )
@@ -152,53 +152,64 @@ Always use logical modifiers:
 
 ## Patterns
 
-### Disclosure (expandable section)
+### Chat bubbles
 
 ```kotlin
 @Composable
-fun ExpandableCard(
-    title: String,
-    expanded: Boolean,
-    onToggle: () -> Unit,
-    content: @Composable () -> Unit,
-) {
-    Column(
-        modifier = Modifier
-            .clickable(onClickLabel = if (expanded) "Collapse" else "Expand") { onToggle() }
-            .semantics {
-                role = Role.Button
-                stateDescription = if (expanded) "Expanded" else "Collapsed"
-            }
+fun ChatBubble(message: ChatMessage, modifier: Modifier = Modifier) {
+    val role = if (message.role == ChatRole.User) "You" else "Assistant"
+    Box(
+        modifier = modifier.semantics(mergeDescendants = true) {
+            contentDescription = "$role: ${message.content}"
+        }
     ) {
-        Text(title)
-        AnimatedVisibility(expanded) { content() }
+        Text(message.content)
     }
 }
 ```
 
-### Live status updates
+The merged semantic node makes screen readers read the bubble as one element with the role prefix — VoiceOver and TalkBack can otherwise stop on every text run inside.
+
+### Live assistant replies
+
+When a new assistant message arrives, announce it:
 
 ```kotlin
 Text(
-    text = statusMessage,
+    text = lastAssistantReply,
     modifier = Modifier.semantics {
         liveRegion = LiveRegionMode.Polite
     }
 )
 ```
 
-The screen reader announces the new value when `statusMessage` changes.
+The screen reader announces the new value when `lastAssistantReply` changes — useful for users who can't see the new bubble appear.
 
-### Form errors
+### Voice button and realtime orb
+
+The chat composer's mic button and the realtime voice orb are **icon-only buttons**, so the icon's `contentDescription` IS the accessible name. The wired strings (`chat_record_start`, `chat_record_stop`, `chat_record_cancel`, `chat_open_realtime`, `chat_close_realtime`, `realtime_action_start`, `realtime_action_stop`) cover both states.
+
+```kotlin
+IconButton(onClick = onStartRecording) {
+    Icon(
+        imageVector = Icons.Default.Mic,
+        contentDescription = stringResource(Res.string.chat_record_start),
+    )
+}
+```
+
+The animated voice orb in `RealtimeVoiceScreen` is a **decorative** element wrapped in an `IconButton` — its accessible name comes from the action label (`realtime_action_start` / `realtime_action_stop`), not from the orb's visual state. The status text below the orb (`realtime_status_*`) is a `liveRegion` so screen readers announce status transitions (e.g., "Listening", "Assistant is speaking…") without the user needing to focus on the orb.
+
+When the orb's color or animation conveys state (idle, listening, speaking), make sure the **status text below it** carries the same meaning — never rely on color alone.
+
+### Error feedback in the input bar
 
 ```kotlin
 TextField(
-    value = email,
-    onValueChange = onEmailChange,
-    isError = !emailValid,
-    supportingText = if (!emailValid) {
-        { Text(stringResource(Res.string.email_invalid)) }
-    } else null
+    value = draft,
+    onValueChange = onDraftChange,
+    isError = error != null,
+    supportingText = error?.let { { Text(stringResource(Res.string.error_generic)) } }
 )
 ```
 
@@ -207,7 +218,7 @@ TextField(
 ## Testing
 
 - Manual: walk every screen with TalkBack/VoiceOver enabled before shipping a major feature
-- Automated: Compose UI tests can assert semantics — `onNodeWithContentDescription("Delete")` matches by accessibility name
+- Automated: Compose UI tests can assert semantics — `onNodeWithContentDescription("Send")` matches by accessibility name
 
 ## Don't
 

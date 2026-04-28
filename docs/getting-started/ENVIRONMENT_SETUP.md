@@ -2,7 +2,7 @@
 
 A step-by-step guide for setting up a Kotlin Multiplatform / Compose Multiplatform development environment on macOS, starting from zero.
 
-By the end of this guide you will be able to build and run KMPTodoApp on:
+By the end of this guide you will be able to build and run KMP AI Voice Chat on:
 
 - Android emulator
 - Physical Android device
@@ -50,7 +50,7 @@ Optional:
    - Android emulator
    - At least one system image (e.g. API 36)
 
-   Accept the defaults — they are what KMPTodoApp uses (`compileSdk = 36`, `minSdk = 24`).
+   Accept the defaults — they are what KMP AI Voice Chat uses (`compileSdk = 36`, `minSdk = 24`).
 
 ### Verify it worked
 
@@ -85,7 +85,7 @@ Out of the box, Android Studio shows only Android templates (Empty Activity, Bas
 
 `File → New → New Project…` should now list **Kotlin Multiplatform** as a project template.
 
-> KMPTodoApp is already a working KMP project, so you don't need to create a new one to develop here. The plugin is still useful for the run configurations it adds (e.g., the iOS device target).
+> KMP AI Voice Chat is already a working KMP project, so you don't need to create a new one to develop here. The plugin is still useful for the run configurations it adds (e.g., the iOS device target).
 
 ---
 
@@ -126,7 +126,7 @@ You should see the Xcode version and at least one available simulator (e.g., `iP
 
 ### Why Java is needed at all
 
-Xcode itself does not need Java to build a normal Swift app. KMPTodoApp, however, has a **"Compile Kotlin Framework"** build phase in `iosApp/iosApp.xcodeproj` that calls `./gradlew :composeApp:embedAndSignAppleFrameworkForXcode`. Gradle runs on the JVM, so it requires a JDK on `PATH` when Xcode invokes it.
+Xcode itself does not need Java to build a normal Swift app. KMP AI Voice Chat, however, has a **"Compile Kotlin Framework"** build phase in `iosApp/iosApp.xcodeproj` that calls `./gradlew :composeApp:embedAndSignAppleFrameworkForXcode`. Gradle runs on the JVM, so it requires a JDK on `PATH` when Xcode invokes it.
 
 Android Studio works around this by shipping its own bundled JDK. Xcode does **not**, so we install one ourselves and point Xcode at it.
 
@@ -181,19 +181,29 @@ java -version    # should report 21.x
 
 ---
 
-## 6. Clone and open KMPTodoApp
+## 6. Clone and open KMP AI Voice Chat
 
 ```bash
-git clone https://github.com/xergioalex/kmptodoapp.git
-cd kmptodoapp
+git clone https://github.com/xergioalex/KMPAIVoiceChat.git
+cd KMPAIVoiceChat
 ```
 
 Open the project in Android Studio:
 
-- `File → Open…` → select the `kmptodoapp` folder.
+- `File → Open…` → select the `KMPAIVoiceChat` folder.
 - Wait for the **Gradle sync** to finish (status bar at the bottom). The first sync downloads dependencies and can take several minutes.
 
 If sync fails, jump to [Troubleshooting](TROUBLESHOOTING.md).
+
+### Configure your OpenAI API key
+
+The chat won't work until the key is wired in:
+
+```bash
+cp .env.example .env
+```
+
+Edit `.env` and set `OPENAI_API_KEY=sk-...`. The build reads it and writes a generated `BuildConfig.kt` on every compile. `.env` is git-ignored. See [README → Configure OPENAI_API_KEY](../../README.md#configure-openai_api_key) for details and CI fallback.
 
 ### Verify with a fast smoke test
 
@@ -204,6 +214,8 @@ Run the JVM tests — they're the fastest target and a good signal that Gradle/K
 ```
 
 Expected: `BUILD SUCCESSFUL`.
+
+> The first time you launch the app and tap the microphone button on Android or iOS, the OS asks for microphone permission. Approve it once. macOS prompts for the JVM the first time it touches `javax.sound.sampled`. See [Running the App → First time you tap the mic button](RUNNING_THE_APP.md#first-time-you-tap-the-mic-button).
 
 ---
 
@@ -288,7 +300,7 @@ You should see your device listed (e.g. `samsung SM-S928B   device`). If it says
 2. In `iosApp.xcodeproj`, select the **iosApp** target → **Signing & Capabilities**:
    - Tick **Automatically manage signing**.
    - Pick your **Team** (your Apple ID team will appear).
-   - Make sure **Bundle Identifier** is unique to you (e.g. `com.xergioalex.kmptodoapp` — see `// FORK-RENAME:` comments if you've forked this repo).
+   - Make sure **Bundle Identifier** is unique to you (e.g. `com.xergioalex.kmpaivoicechat` — see `// FORK-RENAME:` comments if you've forked this repo).
 
 ### Verify
 

@@ -33,12 +33,18 @@ When and how to update the docs that live in this repo. The goal is to keep `AGE
 
 - A new Gradle task or npm script
 - A new `expect`/`actual` pair (mention in [Architecture](ARCHITECTURE.md) if it's an example pattern)
-- A new dependency with non-trivial impact (Ktor, SQLDelight, a logger, etc.)
+- A new dependency with non-trivial impact (a new Ktor module, a persistence library, a logger, etc.)
 - A new platform target (e.g., `macosArm64()`)
 - A new source set
 - A change to the iOS framework name
 - A change to `applicationId`, `namespace`, or bundle identifier
 - Enabling R8 / signing / a CI pipeline
+- Any change to the OpenAI request shape (model, instructions, message format, streaming)
+- Any change to the `OPENAI_API_KEY` plumbing (Build.gradle.kts, BuildConfig generation, env-var fallback)
+- Any change to the **voice subsystem** — adding a method on `AudioRecorder` / `PcmAudioStream` / `PcmAudioPlayer` / `MicrophonePermission`, changing the audio sample rate or format, adding a new platform implementation
+- Any change to the **realtime event model** — adding a `RealtimeEvent` variant, changing the websocket URL or `OpenAI-Beta` header, changing session config fields
+- Any change to **manifest permissions** (`RECORD_AUDIO`, `INTERNET`) or **Info.plist usage descriptions** (`NSMicrophoneUsageDescription`)
+- Any change to the **transcription endpoint** (model, multipart shape, response parsing) or the **realtime model** (`gpt-4o-realtime-preview` → newer)
 
 ### Often require a doc update
 

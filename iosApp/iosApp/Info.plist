@@ -4,5 +4,7 @@
 <dict>
 	<key>CADisableMinimumFrameDurationOnPhone</key>
 	<true/>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>KMP AI Voice Chat needs microphone access to record voice messages and to talk to the assistant in realtime.</string>
 </dict>
 </plist>

@@ -1,6 +1,6 @@
 # Troubleshooting
 
-Real problems hit while setting KMPTodoApp up on macOS, with the exact fix for each. If you're hitting something not listed here, open an issue.
+Real problems hit while setting KMP AI Voice Chat up on macOS, with the exact fix for each. If you're hitting something not listed here, open an issue.
 
 > Most setup pain comes from the iOS path (Xcode → Gradle → Java → Kotlin/Native). When in doubt, check Java first.
 
@@ -19,7 +19,7 @@ Real problems hit while setting KMPTodoApp up on macOS, with the exact fix for e
 3. Install the official plugin published by JetBrains.
 4. Restart Android Studio.
 
-The KMP template now appears under `New Project`. (KMPTodoApp is already a working KMP project, so you don't need this just to develop here — but the plugin also adds run configurations for iOS targets, which is useful.)
+The KMP template now appears under `New Project`. (KMP AI Voice Chat is already a working KMP project, so you don't need this just to develop here — but the plugin also adds run configurations for iOS targets, which is useful.)
 
 ---
 
@@ -69,7 +69,7 @@ The operation couldn't be completed. Unable to locate a Java Runtime.
 
 …or a similar one-line "stacktrace" with just a JDK major version.
 
-**Cause**: Gradle/Kotlin doesn't recognize the Java version it's running on. Brew's default `temurin` cask installs the latest JDK (Java 26 at the time of writing), which is too new for the Gradle/Kotlin tooling KMPTodoApp uses.
+**Cause**: Gradle/Kotlin doesn't recognize the Java version it's running on. Brew's default `temurin` cask installs the latest JDK (Java 26 at the time of writing), which is too new for the Gradle/Kotlin tooling KMP AI Voice Chat uses.
 
 **Fix**: Install **Java 21 (LTS)** and point the build at it.
 
@@ -201,7 +201,7 @@ rm -rf ~/.gradle/caches
 
 ## Gradle sync fails on first open
 
-**Symptom**: Android Studio opens KMPTodoApp and Gradle sync fails with dependency-resolution or plugin-not-found errors.
+**Symptom**: Android Studio opens KMP AI Voice Chat and Gradle sync fails with dependency-resolution or plugin-not-found errors.
 
 **Common causes**:
 
@@ -221,7 +221,7 @@ rm -rf ~/.gradle/caches
 2. In `iosApp.xcodeproj` → **iosApp** target → **Signing & Capabilities**:
    - Check **Automatically manage signing**.
    - Pick your team from the dropdown.
-   - Make sure **Bundle Identifier** is unique (Apple's free signing requires globally unique IDs). If you're forking, change it from `com.xergioalex.kmptodoapp` to your own — see [`../FORK_CUSTOMIZATION.md`](../FORK_CUSTOMIZATION.md).
+   - Make sure **Bundle Identifier** is unique (Apple's free signing requires globally unique IDs). If you're forking, change it from `com.xergioalex.kmpaivoicechat` to your own — see [`../FORK_CUSTOMIZATION.md`](../FORK_CUSTOMIZATION.md).
 3. Plug the iPhone in, unlock, and rebuild.
 
 ---
@@ -236,6 +236,95 @@ rm -rf ~/.gradle/caches
 - Some changes (adding a new top-level composable, changing function signatures) require a recompile cycle but should still apply without restart.
 - Structural changes (Gradle, dependencies, `expect`/`actual` declarations) **do** require a restart — stop the run task and re-run it.
 - If the reload pipeline is wedged: `./gradlew --stop` and try again.
+
+---
+
+## Chat shows "Missing OpenAI API key" or returns "OpenAI returned an error"
+
+**Symptom**: The app loads, but every send surfaces one of these messages.
+
+**Cause**: `BuildConfig.OPENAI_API_KEY` is empty (no key configured) or the configured key is invalid / revoked / out of quota.
+
+**Fix**:
+
+1. Confirm `.env` exists in the repo root:
+
+   ```bash
+   ls .env
+   ```
+
+   If missing, copy the template:
+
+   ```bash
+   cp .env.example .env
+   ```
+
+2. Open `.env` and verify the line:
+
+   ```properties
+   OPENAI_API_KEY=sk-your-real-key
+   ```
+
+   The value must be a real key — replace `replace-with-your-key` from the example.
+
+3. Clean and rebuild — `BuildConfig.kt` is regenerated only when the build runs:
+
+   ```bash
+   ./gradlew clean :composeApp:assemble
+   ```
+
+4. If the key is correct but you still see "OpenAI returned an error", check at platform.openai.com:
+   - Is the key still active?
+   - Does the account have a billing method?
+   - Is the model in `OpenAIConfig.OPENAI_MODEL` available to your account?
+
+5. For CI builds, set the `OPENAI_API_KEY` environment variable from a secret — `composeApp/build.gradle.kts` falls back to it when `.env` doesn't define the key.
+
+---
+
+## Mic button does nothing or chat shows "Microphone permission was not granted."
+
+**Symptom**: Tapping the mic button on Android or iOS surfaces *"Microphone permission was not granted."* in the chat error state, or the button responds but no audio is captured.
+
+**Cause**: The OS denied the `RECORD_AUDIO` permission (Android) or `AVAudioSession.requestRecordPermission` returned `false` (iOS).
+
+**Fix**:
+
+- **Android**: Settings → Apps → *KMP AI Voice Chat* → Permissions → Microphone → **Allow**. Then re-tap the mic button. The first tap re-prompts only if you previously chose "Don't ask again"; otherwise the prompt appears immediately
+- **iOS**: Settings → Privacy & Security → Microphone → toggle *KMP AI Voice Chat* on. Re-launch the app
+- **macOS Desktop**: System Settings → Privacy & Security → Microphone → enable the JVM (or Android Studio if running from the IDE). The first run typically triggers the system dialog automatically
+
+If the iOS app **crashes** the first time you tap the mic button (instead of surfacing the error), `iosApp/iosApp/Info.plist` is missing `NSMicrophoneUsageDescription`. Add it back — see [Platforms → iOS → Info.plist](../PLATFORMS.md#infoplist-and-xcode-project-metadata).
+
+If the Android app crashes with `LifecycleOwners must call register before they are STARTED`, `MainActivity.onCreate` is calling `microphonePermission.bind(this)` **after** `super.onCreate(...)`. The bind call must happen first — see [Platforms → Android → Voice](../PLATFORMS.md#voice-android).
+
+---
+
+## Realtime voice screen says "Realtime voice is only available on Android, iOS and Desktop"
+
+**Symptom**: The "open realtime voice chat" affordance is missing from the chat top bar, or `RealtimeVoiceScreen` shows the unsupported message.
+
+**Cause**: The platform's `realtimeClient` was wired as `null` in `AppContainer`. In v1 this is intentional on **iOS** (the PCM stream and player are stubs — realtime is "coming soon") and on **Web** (the recorder/stream/player throw `AudioRecorderException`).
+
+**Fix**:
+
+- **Use Android or Desktop** to test the realtime feature
+- **iOS**: implementation requires `AVAudioEngine` taps for PCM16 24 kHz mono input and an `AVAudioPlayerNode` for playback. Tracked in [App Overview → What's next](../APP_OVERVIEW.md#whats-next)
+- **Web**: implementation requires `MediaStream` + `AudioWorkletNode`. Tracked in [Platforms → Web → Voice (Web)](../PLATFORMS.md#voice-web)
+
+---
+
+## Web target: chat doesn't work, console shows CORS error
+
+**Symptom**: Running `:composeApp:wasmJsBrowserDevelopmentRun` or `:composeApp:jsBrowserDevelopmentRun` loads the UI, but every send fails. Browser dev tools show:
+
+```text
+Access to fetch at 'https://api.openai.com/v1/responses' from origin 'http://localhost:8080' has been blocked by CORS policy
+```
+
+**Cause**: OpenAI does not send `Access-Control-Allow-Origin` headers. The browser blocks the request before it leaves. This is **expected** in v1 — the demo only works on Android, iOS, and Desktop.
+
+**Fix**: Use Android, iOS, or Desktop to test the OpenAI integration. To make web functional, add a same-origin backend proxy and point `OpenAIChatService` at it. See [Security → Web limitations](../SECURITY.md).
 
 ---
 

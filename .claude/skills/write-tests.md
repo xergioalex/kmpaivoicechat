@@ -40,13 +40,13 @@ Default: `kotlin.test` (already wired). For coroutines, add `kotlinx-coroutines-
 
 ### 3. Mirror the package
 
-`commonMain/kotlin/com/xergioalex/kmptodoapp/tasks/Task.kt` →
-`commonTest/kotlin/com/xergioalex/kmptodoapp/tasks/TaskTest.kt`
+`commonMain/kotlin/com/xergioalex/kmpaivoicechat/tasks/Task.kt` →
+`commonTest/kotlin/com/xergioalex/kmpaivoicechat/tasks/TaskTest.kt`
 
 ### 4. Write tests following the AAA pattern
 
 ```kotlin
-package com.xergioalex.kmptodoapp.tasks
+package com.xergioalex.kmpaivoicechat.tasks
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -159,7 +159,7 @@ class FakeTaskApi(
 ### 8. Run
 
 ```bash
-./gradlew :composeApp:jvmTest --tests "com.xergioalex.kmptodoapp.tasks.TaskListViewModelTest"
+./gradlew :composeApp:jvmTest --tests "com.xergioalex.kmpaivoicechat.tasks.TaskListViewModelTest"
 ```
 
 Or watch mode:

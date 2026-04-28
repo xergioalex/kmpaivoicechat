@@ -65,7 +65,7 @@ Compose Desktop can sign automatically if you configure it:
 ```kotlin
 nativeDistributions {
     macOS {
-        bundleID = "com.xergioalex.kmptodoapp"
+        bundleID = "com.xergioalex.kmpaivoicechat"
         signing {
             sign.set(true)
             identity.set("Developer ID Application: Your Name (TEAMID)")

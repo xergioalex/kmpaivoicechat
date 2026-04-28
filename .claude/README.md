@@ -1,6 +1,6 @@
-# Claude Code Skills & Agents — KMPTodoApp
+# Claude Code Skills & Agents — KMP AI Voice Chat
 
-This directory contains **skills** (slash-command procedures) and **agents** (specialized personas) tuned for Kotlin Multiplatform / Compose Multiplatform work in this repo.
+This directory contains **skills** (slash-command procedures) and **agents** (specialized personas) tuned for Kotlin Multiplatform / Compose Multiplatform work in this repo, including the voice-message and realtime-voice features.
 
 > **For non-Claude hosts** (Cursor, Codex, Gemini, GitHub Copilot): the skill files in [`skills/`](skills/) are plain Markdown procedures. Invoke them by name (e.g., type `#add-screen` or "run add-screen") — the agent will read the matching file and follow it step-by-step.
 

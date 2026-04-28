@@ -4,13 +4,25 @@ Per-target reference: entry point, capabilities, gotchas. Read the section for t
 
 ## Summary
 
-| Target | Source set | Entry point | Output | Min version |
+| Target | Source set | Entry point | Output | Min version | Ktor engine |
+|---|---|---|---|---|---|
+| Android | `androidMain` | `MainActivity.setContent { App(container) }` | APK / AAB | API 24 (Android 7.0) | `ktor-client-okhttp` |
+| iOS | `iosMain` | `MainViewController()` (called from Swift) | Static framework `ComposeApp` | iOS 13 (Compose-MP minimum) | `ktor-client-darwin` |
+| Desktop JVM | `jvmMain` | `application { Window { App(container) } }` | Dmg / Msi / Deb | Java 11 | `ktor-client-cio` |
+| Web Wasm | `wasmJsMain` | `ComposeViewport { App(container) }` | Static bundle | Modern browsers (Wasm GC) | `ktor-client-js` |
+| Web JS | `jsMain` | `ComposeViewport { App(container) }` | Static bundle | Older browsers (legacy) | `ktor-client-js` |
+
+> **Web caveat:** the JS and Wasm targets compile and render the chat UI normally, but the OpenAI request fails at runtime because of CORS. See [Web (Wasm) → Gotchas](#web-wasm) and [Security → Web limitations](SECURITY.md).
+
+### Voice support matrix
+
+| Feature | Android | iOS | Desktop | Web (JS/Wasm) |
 |---|---|---|---|---|
-| Android | `androidMain` | `MainActivity.setContent { App() }` | APK / AAB | API 24 (Android 7.0) |
-| iOS | `iosMain` | `MainViewController()` (called from Swift) | Static framework `ComposeApp` | iOS 13 (Compose-MP minimum) |
-| Desktop JVM | `jvmMain` | `application { Window { App() } }` | Dmg / Msi / Deb | Java 11 |
-| Web Wasm | `webMain` (shared) | `ComposeViewport { App() }` | Static bundle | Modern browsers (Wasm GC) |
-| Web JS | `webMain` (shared) | `ComposeViewport { App() }` | Static bundle | Older browsers (legacy) |
+| Text chat | ✓ | ✓ | ✓ | Compiles, blocked by CORS |
+| Voice messages (transcribe) | ✓ | ✓ (m4a) | ✓ (WAV) | Stub |
+| Realtime voice chat | ✓ | Stub (planned) | ✓ | Stub |
+
+The voice subsystem is implemented as plain interfaces in `commonMain/voice/` with per-platform concrete classes wired through `AppContainer`. See [Architecture → Voice subsystem](ARCHITECTURE.md#voice-subsystem) for the contract.
 
 ---
 
@@ -18,14 +30,22 @@ Per-target reference: entry point, capabilities, gotchas. Read the section for t
 
 ### Entry point
 
-`composeApp/src/androidMain/kotlin/com/xergioalex/kmptodoapp/MainActivity.kt`:
+`composeApp/src/androidMain/kotlin/com/xergioalex/kmpaivoicechat/MainActivity.kt`:
 
 ```kotlin
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        setContent { App() }
+
+        val container = AppContainer(
+            chatService = OpenAIChatService(
+                apiKey = BuildConfig.OPENAI_API_KEY,
+                httpClient = createHttpClient(),
+            ),
+        )
+
+        setContent { App(container) }
     }
 }
 ```
@@ -36,14 +56,17 @@ class MainActivity : ComponentActivity() {
 
 - Application label `@string/app_name` (defined in `androidMain/res/values/strings.xml`)
 - `MainActivity` with `android.intent.action.MAIN` / `android.intent.category.LAUNCHER`
-- Theme: `@android:style/Theme.Material.Light.NoActionBar` (Compose draws its own UI; the system theme just sets initial window background)
+- Theme: `@android:style/Theme.Material.Light.NoActionBar` (Compose draws its own UI; the system theme just sets the initial window background)
 - `android:supportsRtl="true"` — keep this on
+- `<uses-permission android:name="android.permission.INTERNET" />` — required for the OpenAI call
+- `<uses-permission android:name="android.permission.RECORD_AUDIO" />` — required for voice messages and realtime voice chat
+- `<uses-feature android:name="android.hardware.microphone" android:required="false" />` — declares optional hardware so the app still installs on devices without a mic
 
 ### Build configuration
 
 In `composeApp/build.gradle.kts`:
 
-- `applicationId` and `namespace`: `com.xergioalex.kmptodoapp`
+- `applicationId` and `namespace`: `com.xergioalex.kmpaivoicechat`
 - `compileSdk = 36`, `minSdk = 24`, `targetSdk = 36`
 - `versionCode = 1`, `versionName = "1.0"`
 - `release { isMinifyEnabled = false }` — **change for production** (see [Performance](PERFORMANCE.md))
@@ -53,7 +76,7 @@ In `composeApp/build.gradle.kts`:
 
 Two pools:
 
-- **Compose Multiplatform resources** in `commonMain/composeResources/` — preferred for anything shared
+- **Compose Multiplatform resources** in `commonMain/composeResources/` — preferred for anything shared (chat strings live here)
 - **Android-only resources** in `androidMain/res/` — launcher icons (`mipmap-*`), the manifest label string, themes
 
 ### Capabilities
@@ -61,12 +84,25 @@ Two pools:
 - All Android SDK APIs are reachable from `androidMain`
 - For `Context`-dependent things in shared code, expose them via an `expect` and provide the `Context` from `MainActivity`
 - ViewModels: use `androidx.lifecycle:lifecycle-viewmodel-compose` (already wired in `commonMain`) — `viewModel()` works the same as on iOS/Desktop/Web
+- HTTP: `ktor-client-okhttp` is the engine. Ktor wraps OkHttp; you can attach interceptors / cert pinning via the engine config block (see [Security](SECURITY.md))
+
+### Voice (Android)
+
+| Concern | Implementation |
+|---|---|
+| Voice message capture | `voice/AndroidAudioRecorder` uses `android.media.AudioRecord` with PCM16 16 kHz mono; output written as a WAV file via `WavWriter` |
+| Realtime mic stream | `voice/AndroidPcmAudioStream` opens an `AudioRecord` at PCM16 24 kHz mono and emits chunks as a `Flow<ByteArray>` |
+| Realtime playback | `voice/AndroidPcmAudioPlayer` plays chunks with `android.media.AudioTrack` (PCM16 24 kHz mono) |
+| Permission | `voice/AndroidMicrophonePermission` wraps `ActivityResultContracts.RequestPermission`. `MainActivity.onCreate` calls `microphonePermission.bind(this)` **before** `super.onCreate(...)` so the launcher is registered before the activity is in the `STARTED` state |
+| Manifest | `<uses-permission android:name="android.permission.RECORD_AUDIO" />` and `<uses-feature android:name="android.hardware.microphone" android:required="false" />` |
 
 ### Gotchas
 
 - `enableEdgeToEdge()` opts into drawing under system bars. Use `WindowInsets` modifiers (`safeContentPadding()` is used in `App.kt`) to avoid clipping content under the status bar / nav bar
 - The system back button on Android invokes the default `onBackPressed()` — for in-app navigation you need an explicit back handler (`BackHandler` from `androidx.activity.compose`)
 - `MainActivity` is a **single-activity** app; new screens are composables, not new activities
+- Network on the main thread is forbidden; the chat call is `suspend` and runs in `viewModelScope`, so this isn't an issue in normal flow
+- **Mic permission must be requested before the activity is `STARTED`** — `microphonePermission.bind(this)` belongs in `onCreate` *before* `super.onCreate`, otherwise `ActivityResultContracts` throws `LifecycleOwners must call register before they are STARTED`
 
 ---
 
@@ -74,11 +110,20 @@ Two pools:
 
 ### Entry point
 
-The Kotlin side exposes `MainViewController()`:
+The Kotlin side exposes `MainViewController()` and lazily builds the `AppContainer`:
 
 ```kotlin
 // iosMain/MainViewController.kt
-fun MainViewController() = ComposeUIViewController { App() }
+private val container by lazy {
+    AppContainer(
+        chatService = OpenAIChatService(
+            apiKey = BuildConfig.OPENAI_API_KEY,
+            httpClient = createHttpClient(),
+        ),
+    )
+}
+
+fun MainViewController() = ComposeUIViewController { App(container) }
 ```
 
 The Swift side consumes it:
@@ -120,15 +165,30 @@ struct iOSApp: App {
 - Command-line link tasks: `:composeApp:linkDebugFrameworkIosSimulatorArm64`, `:composeApp:linkReleaseFrameworkIosArm64`
 - The Xcode project's "Run Script" build phase invokes Gradle to produce the framework — don't disable it
 
-### Info.plist
+### Info.plist and Xcode project metadata
 
-`iosApp/iosApp/Info.plist` enables `CADisableMinimumFrameDurationOnPhone` for 120Hz support on iPhone Pro models. Bundle id, display name, version, and build number live in the Xcode project (`Configuration/`).
+- `iosApp/iosApp/Info.plist` enables `CADisableMinimumFrameDurationOnPhone` for 120Hz support on iPhone Pro models
+- `iosApp/iosApp/Info.plist` declares `NSMicrophoneUsageDescription` — required because the app records audio for voice messages. Without it, iOS terminates the app on the first `AVAudioSession.requestRecordPermission` call
+- Display name (`PRODUCT_NAME`) and bundle id are configured in `iosApp/Configuration/Config.xcconfig` (`PRODUCT_NAME=KMPAIVoiceChat`, bundle id pattern `com.xergioalex.kmpaivoicechat$(TEAM_ID)`)
+- The Xcode product is `KMPAIVoiceChat.app`
 
 ### Capabilities
 
 - Full UIKit + Foundation reachable from `iosMain`
 - Use `@OptIn(ExperimentalForeignApi::class)` for low-level interop
-- `kotlinx-datetime`, `Ktor`, and the AndroidX Lifecycle multiplatform libraries all support iOS — prefer these over hand-rolled `expect`s
+- HTTP: `ktor-client-darwin` wraps `NSURLSession`. App Transport Security applies — keep it on (HTTPS-only)
+
+### Voice (iOS)
+
+| Concern | Implementation |
+|---|---|
+| Voice message capture | `voice/IosAudioRecorder` uses `AVAudioRecorder` to write AAC `.m4a`. Lower bitrate than the Android/Desktop WAV path; OpenAI's transcription endpoint accepts `.m4a` directly |
+| Realtime mic stream | `voice/IosPcmAudioStream` is a **stub** — throws `AudioRecorderException("iOS realtime: coming soon")`. Implementation will need `AVAudioEngine` (PCM16 24 kHz tap) |
+| Realtime playback | `voice/IosPcmAudioPlayer` is a **stub** — same reason |
+| Permission | `voice/IosMicrophonePermission` wraps `AVAudioSession.sharedInstance().requestRecordPermission(...)`. `voice/IosAudioSession` configures the shared `AVAudioSession` category before recording |
+| Info.plist | `NSMicrophoneUsageDescription` is required — see above |
+
+iOS realtime is intentionally deferred in v1: the `iosApp/Configuration/Config.xcconfig` already adds `-lsqlite3` to the linker flags for the Compose-MP framework, but the realtime audio engine needs more wiring. Tracked as "iOS realtime: coming soon" in [App Overview → What's next](APP_OVERVIEW.md#whats-next).
 
 ### Gotchas
 
@@ -136,6 +196,7 @@ struct iOSApp: App {
 - Static frameworks can collide with other static frameworks containing the same symbols. Prefer using only one Compose-MP framework per app
 - The simulator target is **arm64** only — running on an Intel Mac requires adding `iosX64()`
 - Compose-MP iOS framework startup is sensitive to whether the framework is static. Don't switch to dynamic without measuring
+- **Missing `NSMicrophoneUsageDescription` crashes the app** the first time the user taps the mic button. Always check `iosApp/iosApp/Info.plist` after rebrand / resign
 
 ---
 
@@ -145,9 +206,22 @@ struct iOSApp: App {
 
 ```kotlin
 // jvmMain/main.kt
-fun main() = application {
-    Window(onCloseRequest = ::exitApplication, title = "KMPTodoApp") {
-        App()
+fun main() {
+    val container = AppContainer(
+        chatService = OpenAIChatService(
+            apiKey = BuildConfig.OPENAI_API_KEY,
+            httpClient = createHttpClient(),
+        ),
+    )
+    application {
+        val state = rememberWindowState(size = DpSize(1100.dp, 720.dp))
+        Window(
+            onCloseRequest = ::exitApplication,
+            state = state,
+            title = "KMP AI Voice Chat",
+        ) {
+            App(container)
+        }
     }
 }
 ```
@@ -159,10 +233,10 @@ In `composeApp/build.gradle.kts`:
 ```kotlin
 compose.desktop {
     application {
-        mainClass = "com.xergioalex.kmptodoapp.MainKt"
+        mainClass = "com.xergioalex.kmpaivoicechat.MainKt"
         nativeDistributions {
             targetFormats(TargetFormat.Dmg, TargetFormat.Msi, TargetFormat.Deb)
-            packageName = "com.xergioalex.kmptodoapp"
+            packageName = "com.xergioalex.kmpaivoicechat"
             packageVersion = "1.0.0"
         }
     }
@@ -175,6 +249,18 @@ compose.desktop {
 - Compose Hot Reload is enabled — `:composeApp:run` reloads composables without restart
 - Add JVM dependencies via `jvmMain.dependencies { implementation(...) }`
 - `Dispatchers.Main` is provided by `kotlinx-coroutines-swing` (already wired)
+- HTTP: `ktor-client-cio` is a pure-Kotlin coroutine-based engine — no JVM-only OkHttp transitive dependency
+
+### Voice (Desktop)
+
+| Concern | Implementation |
+|---|---|
+| Voice message capture | `voice/JvmAudioRecorder` opens a `javax.sound.sampled.TargetDataLine` at PCM16 16 kHz mono and writes a WAV file via `WavWriter` |
+| Realtime mic stream | `voice/JvmPcmAudioStream` opens a separate `TargetDataLine` at PCM16 24 kHz mono and emits chunks |
+| Realtime playback | `voice/JvmPcmAudioPlayer` plays chunks through a `SourceDataLine` (PCM16 24 kHz mono) |
+| Permission | `AlwaysGrantedMicrophonePermission` — Desktop OSes don't gate mic access at the JVM level (the OS may still prompt on macOS the first time the JVM accesses the mic) |
+
+> macOS prompts for microphone access on first use via the system dialog. Approve once; the grant survives subsequent launches. There is no per-app `Info.plist` for the desktop JVM build — the prompt is granted to the JVM binary running your app.
 
 ### Distribution
 
@@ -190,6 +276,7 @@ Outputs land in `composeApp/build/compose/binaries/`. macOS produces `.dmg`, Win
 - Desktop uses **Skia** (not AWT) for drawing; AWT components don't compose with Compose-MP nicely. If you embed AWT, expect rendering quirks
 - Configuration cache + Compose Hot Reload have occasionally interacted oddly. If hot reload misbehaves, run `./gradlew --stop` and try again
 - The macOS `.dmg` is unsigned by default — you'll need an Apple Developer ID for distribution outside dev machines
+- The CIO engine doesn't auto-detect OS proxy settings the way OkHttp does; if your dev machine sits behind a corporate proxy, configure Ktor explicitly
 
 ---
 
@@ -197,17 +284,21 @@ Outputs land in `composeApp/build/compose/binaries/`. macOS produces `.dmg`, Win
 
 ### Entry point
 
-Both web targets share `webMain`:
-
 ```kotlin
-// webMain/main.kt
+// wasmJsMain/main.kt
 @OptIn(ExperimentalComposeUiApi::class)
 fun main() {
-    ComposeViewport { App() }
+    val container = AppContainer(
+        chatService = OpenAIChatService(
+            apiKey = BuildConfig.OPENAI_API_KEY,
+            httpClient = createHttpClient(),
+        ),
+    )
+    ComposeViewport { App(container) }
 }
 ```
 
-`webMain/resources/index.html` is the host page. It loads `composeApp.js` (the Wasm glue is wrapped in a JS shim).
+`wasmJsMain/resources/index.html` is the host page. It loads `composeApp.js` (the Wasm glue is wrapped in a JS shim).
 
 ### Building
 
@@ -224,9 +315,23 @@ Output: `composeApp/build/dist/wasmJs/productionExecutable/`. Deploy this direct
 - DOM access via `kotlinx.browser.window`, `document`
 - Wasm GC is required — needs Chrome 119+, Firefox 120+, Safari 18.2+
 - Bundle is significantly smaller and faster than the JS target
+- HTTP: `ktor-client-js` uses `fetch`. Subject to **all** browser network rules: CORS, mixed-content, CSP
+
+### Voice (Web)
+
+| Concern | Implementation |
+|---|---|
+| Voice message capture | `voice/WebAudioRecorder` is a **stub** that throws `AudioRecorderException` with a friendly message |
+| Realtime mic stream | `voice/WebPcmAudioStream` — same stub treatment |
+| Realtime playback | `voice/WebPcmAudioPlayer` — same stub treatment |
+| Permission | `AlwaysGrantedMicrophonePermission` (the recorder still throws — stub by design) |
+
+The web `AppContainer` constructs a text-only build: `audioRecorder = null`, `realtimeClient = null`, etc. `ChatScreen` checks each field before showing the matching button, so the mic and "open realtime" affordances never appear on web. To enable browser voice, you'd implement these against `MediaRecorder` (transcription) and `AudioContext` + `ScriptProcessorNode` / `AudioWorkletNode` (realtime), then wire them in `jsMain/main.kt` and `wasmJsMain/main.kt`.
 
 ### Gotchas
 
+- **CORS blocks `https://api.openai.com`.** OpenAI does not send `Access-Control-Allow-Origin` for browser origins, so the chat call fails in dev tools with a CORS error. Until you add a same-origin backend proxy, the web target's chat is non-functional. The UI still loads. See [Security → Web limitations](SECURITY.md)
+- **API key is visible** in browser dev tools — even if CORS were open, embedding the key in a client-side bundle is unsafe. Production must proxy through a server
 - Some libraries are JS-only or JVM-only — verify the dependency has a `wasmJs` artifact before adding it
 - File downloads / clipboard / window APIs go through `kotlinx-browser` shims
 - Set the `base href` correctly in `index.html` if hosting under a subpath
@@ -236,7 +341,7 @@ Output: `composeApp/build/dist/wasmJs/productionExecutable/`. Deploy this direct
 
 ## Web (JS — fallback)
 
-Same entry point and `index.html` as Wasm (shared `webMain` source set). `jsMain/Platform.js.kt` provides the JS-specific `actual fun getPlatform()`.
+`jsMain/main.kt` mirrors the Wasm entry point: it builds the same `AppContainer` and calls `ComposeViewport { App(container) }`. `jsMain/resources/index.html` is its own host page; if you change one, change both (or extract a shared `webMain` source set).
 
 ### Building
 
@@ -252,6 +357,7 @@ Only when you need to support browsers without Wasm GC (older Safari, IE-era ent
 ### Gotchas
 
 - Same library compatibility caveat as Wasm — verify each dependency publishes a `js` artifact
+- Same CORS / API-key-exposure caveats as Wasm — applies to every browser-based engine
 - `console.log` is your friend; Compose-MP for JS doesn't have a fancy debugger
 - The JS target's bundling pipeline is webpack-based; advanced customization goes in `composeApp/karma.config.d/` and `composeApp/webpack.config.d/`
 
@@ -273,5 +379,6 @@ For each new target you'll need to:
 
 1. Add it in `composeApp/build.gradle.kts`
 2. Create the source set folder
-3. Provide `actual`s for every existing `expect`
-4. Document it here and in [Technologies](TECHNOLOGIES.md)
+3. Provide `actual`s for every existing `expect` (`getPlatform()` is the only one today)
+4. Add the matching Ktor engine in the new source set's `dependencies` block
+5. Document it here and in [Technologies](TECHNOLOGIES.md)
