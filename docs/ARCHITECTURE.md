@@ -36,8 +36,11 @@ MainActivity   MainView-     application  ComposeViewport ComposeViewport
 ktor-okhttp    ktor-darwin    ktor-cio    ktor-js        ktor-js
 + AudioRecord  + AVAudio      + javax.    + stubs         + stubs
 + AudioTrack   Recorder         sound.     (voice         (voice
-+ PCM stream   (m4a, no         sampled    unsupported)   unsupported)
-               realtime)
++ PCM stream   (m4a) +         sampled    unsupported)   unsupported)
+               AVAudio
+               Engine
+               (PCM16 24 kHz
+               in + out)
    ↓              ↓              ↓         ↓              ↓
 Android APK    ComposeApp    Desktop      Web JS bundle  Web Wasm bundle
                 .framework   installer    (CORS blocks   (CORS blocks
@@ -129,9 +132,9 @@ KMPAIVoiceChat/
 │       │   ├── Platform.ios.kt
 │       │   ├── voice/IosAudioRecorder.kt    # AVAudioRecorder → AAC m4a
 │       │   ├── voice/IosMicrophonePermission.kt  # AVAudioSession.requestRecordPermission
-│       │   ├── voice/IosAudioSession.kt
-│       │   ├── voice/IosPcmAudioStream.kt   # STUB — realtime planned
-│       │   └── voice/IosPcmAudioPlayer.kt   # STUB — realtime planned
+│       │   ├── voice/IosAudioSession.kt     # AVAudioSession PlayAndRecord + setActive(true)
+│       │   ├── voice/IosPcmAudioStream.kt   # AVAudioEngine input tap + AVAudioConverter → PCM16 24 kHz
+│       │   └── voice/IosPcmAudioPlayer.kt   # AVAudioEngine + AVAudioPlayerNode (PCM16 24 kHz playback)
 │       │
 │       ├── jvmMain/kotlin/com/xergioalex/kmpaivoicechat/
 │       │   ├── main.kt                      # application { Window { App(container) } }
@@ -324,9 +327,9 @@ Per-platform implementations:
 | Interface | androidMain | iosMain | jvmMain | jsMain / wasmJsMain |
 |---|---|---|---|---|
 | `AudioRecorder` | `AndroidAudioRecorder` (AudioRecord PCM16 16 kHz → WAV) | `IosAudioRecorder` (AVAudioRecorder → AAC `.m4a`) | `JvmAudioRecorder` (TargetDataLine PCM16 → WAV) | `WebAudioRecorder` — throws `AudioRecorderException` |
-| `PcmAudioStream` | `AndroidPcmAudioStream` (AudioRecord 24 kHz) | `IosPcmAudioStream` — **stub** (realtime planned) | `JvmPcmAudioStream` (TargetDataLine 24 kHz) | `WebPcmAudioStream` — throws |
-| `PcmAudioPlayer` | `AndroidPcmAudioPlayer` (AudioTrack) | `IosPcmAudioPlayer` — **stub** | `JvmPcmAudioPlayer` (SourceDataLine) | `WebPcmAudioPlayer` — throws |
-| `MicrophonePermission` | `AndroidMicrophonePermission` (`ActivityResultContracts.RequestPermission`; `MainActivity` calls `microphonePermission.bind(this)` before `super.onCreate`) | `IosMicrophonePermission` (`AVAudioSession.requestRecordPermission`) | `AlwaysGrantedMicrophonePermission` | `AlwaysGrantedMicrophonePermission` (recorder still throws — stub by design) |
+| `PcmAudioStream` | `AndroidPcmAudioStream` (AudioRecord 24 kHz) | `IosPcmAudioStream` (`AVAudioEngine.inputNode.installTapOnBus` + `AVAudioConverter` → PCM16 LE mono 24 kHz, `MutableSharedFlow` `BufferOverflow.DROP_OLDEST`) | `JvmPcmAudioStream` (TargetDataLine 24 kHz) | `WebPcmAudioStream` — throws |
+| `PcmAudioPlayer` | `AndroidPcmAudioPlayer` (AudioTrack) | `IosPcmAudioPlayer` (`AVAudioEngine` + `AVAudioPlayerNode`, `scheduleBuffer` per chunk) | `JvmPcmAudioPlayer` (SourceDataLine) | `WebPcmAudioPlayer` — throws |
+| `MicrophonePermission` | `AndroidMicrophonePermission` (`ActivityResultContracts.RequestPermission`; `MainActivity` calls `microphonePermission.bind(this)` before `super.onCreate`) | `IosMicrophonePermission` (`AVAudioSession.requestRecordPermission`; `IosAudioSession` configures `AVAudioSessionCategoryPlayAndRecord` for full-duplex) | `AlwaysGrantedMicrophonePermission` | `AlwaysGrantedMicrophonePermission` (recorder still throws — stub by design) |
 
 **Why interfaces and not `expect`/`actual`?** The Android implementations need a `Context` in their constructor. With `expect class`, the constructor signature must match across every target — and `Context` doesn't exist in `commonMain`. Hand-rolling `expect fun createAudioRecorder(...): AudioRecorder` would still leak the per-platform parameter shape into `commonMain`. The interface approach lets each platform construct its concrete class with whatever parameters it needs, then inject the resulting `AudioRecorder` into `AppContainer`. The `commonMain` consumer (`ChatViewModel`, `RealtimeVoiceViewModel`) only ever sees the interface.
 

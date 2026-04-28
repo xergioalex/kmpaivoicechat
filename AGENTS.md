@@ -42,7 +42,7 @@ The app is intentionally simple. It is designed to learn shared UI, shared state
 - i18n EN + ES via Compose Multiplatform resources; locale follows the system.
 - Material 3 theming via a shared `AppTheme`.
 - No persistence in v1 — conversations live in the `ChatViewModel` / `RealtimeVoiceViewModel` for the lifetime of the screen.
-- Web target compiles and runs but **direct calls to `https://api.openai.com` will fail** because of CORS, and the voice features are unsupported there. iOS realtime is also stubbed in v1 — see [Voice support matrix](docs/PLATFORMS.md).
+- Web target compiles and renders but **direct calls to `https://api.openai.com` will fail** because of CORS, and the voice features are unsupported there. Android, iOS, and Desktop have full text + voice + realtime support — see [Voice support matrix](docs/PLATFORMS.md).
 
 **Voice support matrix:**
 

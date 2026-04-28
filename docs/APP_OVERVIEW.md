@@ -56,13 +56,13 @@ A button in the chat top bar opens `RealtimeVoiceScreen`, which streams micropho
 
 ### Voice support matrix
 
-| Feature | Android | iOS | Desktop | Web (JS/Wasm) |
+| Feature | Android | iOS | Desktop | Web (JS / Wasm) |
 |---|---|---|---|---|
-| Text chat | ✓ | ✓ | ✓ | Compiles, blocked by CORS |
-| Voice messages (transcribe) | ✓ | ✓ (m4a) | ✓ (WAV) | Stub |
-| Realtime voice chat | ✓ | Stub (planned) | ✓ | Stub |
+| Text chat | ✅ | ✅ | ✅ | Compiles, blocked by CORS |
+| Voice messages (transcription) | ✅ (PCM → WAV) | ✅ (AAC m4a) | ✅ (PCM → WAV) | Stub |
+| Realtime voice chat | ✅ | ✅ (AVAudioEngine) | ✅ | Stub |
 
-> iOS realtime is a **stub** in v1 (`IosPcmAudioStream`, `IosPcmAudioPlayer` throw `AudioRecorderException`) — voice messages on iOS still work, only the realtime websocket path doesn't. Track this as "iOS realtime: coming soon".
+> iOS realtime ships in v1: `IosPcmAudioStream` taps `AVAudioEngine.inputNode` and uses `AVAudioConverter` to deliver PCM16 LE mono 24 kHz chunks to `RealtimeVoiceClient`; `IosPcmAudioPlayer` uses an `AVAudioEngine` + `AVAudioPlayerNode` pair to play `response.audio.delta` chunks back-to-back. The 🎙 button in the chat top bar appears on iOS just like Android and Desktop.
 
 ## Networking per target
 
@@ -139,7 +139,8 @@ composeApp/src/
 │                                         AndroidMicrophonePermission; ktor-client-okhttp
 ├── iosMain/                            ← MainViewController + Platform.ios.kt;
 │                                         IosAudioRecorder (.m4a AAC), IosMicrophonePermission, IosAudioSession;
-│                                         IosPcmAudioStream + IosPcmAudioPlayer are stubs (realtime planned);
+│                                         IosPcmAudioStream (AVAudioEngine tap + AVAudioConverter → PCM16 24 kHz)
+│                                         and IosPcmAudioPlayer (AVAudioEngine + AVAudioPlayerNode);
 │                                         ktor-client-darwin
 ├── jvmMain/                            ← Window { App() } + Platform.jvm.kt;
 │                                         JvmAudioRecorder (WAV), JvmPcmAudioStream, JvmPcmAudioPlayer;
@@ -176,8 +177,8 @@ The five active source sets — `androidMain`, `iosMain`, `jvmMain`, `jsMain`, `
    └────────────────┬────────────────────┘  └──────────────┬───────────────┘
                     │ engine per target                     │ engine + audio per target
                     ▼                                       ▼
-   androidMain (OkHttp + AudioRecord)  |  iosMain (Darwin + AVAudioRecorder)  |
-   jvmMain (CIO + javax.sound.sampled) |  jsMain & wasmJsMain (JS + stubs)
+   androidMain (OkHttp + AudioRecord)  |  iosMain (Darwin + AVAudioRecorder + AVAudioEngine)  |
+   jvmMain (CIO + javax.sound.sampled) |  jsMain & wasmJsMain (JS + voice stubs)
 ```
 
 - **`chat/`, `realtime/`, and `voice/` are mostly platform-free Kotlin.** ViewModels, services, DTOs, and the audio interfaces use only kotlinx-coroutines, kotlinx-serialization, and Ktor — all multiplatform. No `expect` is needed for HTTP because Ktor handles it; no `expect` is needed for the audio classes either — see [Architecture → Voice subsystem](ARCHITECTURE.md#voice-subsystem).
@@ -257,7 +258,7 @@ val container = AppContainer(
 application { Window(...) { App(container) } }
 ```
 
-iOS uses the same shape behind a `lazy` initializer in `MainViewController.kt`, with `IosPcmAudioStream` / `IosPcmAudioPlayer` left as stubs (realtime not yet supported on iOS). The web entry points (`jsMain/main.kt` and `wasmJsMain/main.kt`) build a text-only container — voice / realtime fields stay null.
+iOS uses the same shape behind a `lazy` initializer in `MainViewController.kt`. The container is fully populated — `IosAudioRecorder`, `IosPcmAudioStream`, `IosPcmAudioPlayer`, and `RealtimeVoiceClient` are all constructed eagerly, so iOS reaches feature parity with Android and Desktop. The web entry points (`jsMain/main.kt` and `wasmJsMain/main.kt`) build a text-only container — voice / realtime fields stay null.
 
 When the app grows enough to justify a real DI framework, the swap is local to those five entry points.
 
@@ -282,7 +283,6 @@ When the app grows enough to justify a real DI framework, the swap is local to t
 
 Hooks intentionally left for follow-ups:
 
-- **iOS realtime audio** — implement the `IosPcmAudioStream` / `IosPcmAudioPlayer` stubs against `AVAudioEngine` so the realtime feature reaches feature parity with Android and Desktop
 - **Streaming text responses** — set `stream: true` on the Responses API request and consume the SSE chunks; render tokens as they arrive
 - **Persistence** — keep conversation history (and voice transcripts) across launches (SQLDelight on Android/iOS/JVM, IndexedDB on web)
 - **Multiple conversations** — sidebar with a list of chats; each chat has its own message history

@@ -156,7 +156,6 @@ Deliberately omitted in v1:
 - **CI** — no GitHub Actions / Bitrise / Codemagic configs. Add per your hosting choice
 - **Crash reporting** — no Sentry / Crashlytics
 - **Streaming for the OpenAI Responses API** — v1 is a single non-streamed POST. The `/v1/responses` endpoint supports `stream: true` (SSE). See [README → Next steps](../README.md#next-steps)
-- **iOS realtime audio** — `IosPcmAudioStream` and `IosPcmAudioPlayer` are stubs. Implementation will need `AVAudioEngine`. See [App Overview → What's next](APP_OVERVIEW.md#whats-next)
 - **Browser voice** — the web targets ship with stubs that throw friendly errors. Implementation needs `MediaRecorder` (transcription) and `AudioContext` + `AudioWorkletNode` (realtime)
 - **Backend proxy** — the demo calls OpenAI directly (HTTP **and** websocket). Production must add a server-side intermediary. See [Security](SECURITY.md)
 

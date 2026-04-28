@@ -24,7 +24,7 @@ Every agent reads `AGENTS.md` first. When `AGENTS.md` changes, **all** agents in
 | `realtime/` | `commonMain` | Realtime websocket client + ViewModel + sealed event DTOs |
 | `voice/` | `commonMain` | Plain interfaces for mic capture / PCM stream / playback / permission, plus helpers (`WavWriter`, `Base64Audio`) |
 | `ui/` | `commonMain` | `ChatScreen`, `RealtimeVoiceScreen`, `ChatBubble`, theme |
-| `voice/<platform>*` | `androidMain` / `iosMain` / `jvmMain` / `jsMain` / `wasmJsMain` | Concrete `AudioRecorder` / `PcmAudio*` / `MicrophonePermission` per platform. iOS realtime classes and all Web audio classes are stubs in v1 |
+| `voice/<platform>*` | `androidMain` / `iosMain` / `jvmMain` / `jsMain` / `wasmJsMain` | Concrete `AudioRecorder` / `PcmAudio*` / `MicrophonePermission` per platform. Android, iOS (AVAudioEngine + AVAudioConverter + AVAudioPlayerNode), and Desktop are fully implemented; only the Web audio classes are stubs in v1 |
 
 ## Agent roster
 

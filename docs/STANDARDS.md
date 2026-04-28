@@ -123,11 +123,32 @@ data class AppContainer(
 Use this pattern when:
 
 - The platform implementation requires constructor parameters that don't exist in `commonMain` (`Context`, `UIWindow`, etc.)
-- The feature is optional — some targets can ship without it (the Web target ships without voice; the iOS target ships without realtime)
+- The feature is optional — some targets can ship without it (the Web target ships without voice; nullable `AppContainer` fields keep that build legal)
 
 Do **not** use this pattern as a way to dodge `expect`/`actual` for things that fit cleanly into a fixed signature — `expect fun getPlatform(): Platform` is still the right shape for `Platform.kt`.
 
 See [Architecture → Voice subsystem](ARCHITECTURE.md#voice-subsystem) for the full data flow.
+
+## cinterop tips (Kotlin/Native)
+
+When you reach into Apple frameworks from `iosMain`, the Kotlin/Native cinterop layer occasionally exposes parameters in shapes that don't match the ObjC documentation. Two rules that have already bitten this codebase:
+
+1. **`value` is an extension property — import it explicitly.** `kotlinx.cinterop.CPointed` subtypes (`IntVar`, `LongVar`, `BooleanVar`, …) get their `.value` accessor through `kotlinx.cinterop.value`. If you forget the import you'll see `Unresolved reference: value` even though the IDE auto-completes it.
+
+2. **Reinterpret opaque `*Var` pointers when the binding is too tight.** The K/N 2.3.20 binding for `AVAudioConverter.convertToBuffer:error:withInputFromBlock:` exposes the callback's `outStatus` as `CPointer<AVAudioConverterInputStatusVar>?`, and `AVAudioConverterInputStatusVar` is opaque (no `.value` member). Reinterpret as `LongVar` and write the raw enum value:
+
+   ```kotlin
+   import kotlinx.cinterop.LongVar
+   import kotlinx.cinterop.value     // value is an EXTENSION property — must be imported explicitly
+   import kotlinx.cinterop.reinterpret
+
+   val statusPtr = status?.reinterpret<LongVar>()
+   statusPtr?.pointed?.let { it.value = AVAudioConverterInputStatus_HaveData.toLong() }
+   ```
+
+   The same pattern applies whenever a `*Var` type is opaque: reinterpret to the underlying primitive `Var` (`LongVar`, `IntVar`, …) and write the raw enum.
+
+`AVAudioEngine` callbacks generally need `@OptIn(ExperimentalForeignApi::class)` — keep that opt-in scoped to the file or the function, not at the module level.
 
 ## Composables
 

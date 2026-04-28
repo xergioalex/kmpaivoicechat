@@ -16,11 +16,11 @@ Per-target reference: entry point, capabilities, gotchas. Read the section for t
 
 ### Voice support matrix
 
-| Feature | Android | iOS | Desktop | Web (JS/Wasm) |
+| Feature | Android | iOS | Desktop | Web (JS / Wasm) |
 |---|---|---|---|---|
-| Text chat | ✓ | ✓ | ✓ | Compiles, blocked by CORS |
-| Voice messages (transcribe) | ✓ | ✓ (m4a) | ✓ (WAV) | Stub |
-| Realtime voice chat | ✓ | Stub (planned) | ✓ | Stub |
+| Text chat | ✅ | ✅ | ✅ | Compiles, blocked by CORS |
+| Voice messages (transcription) | ✅ (PCM → WAV) | ✅ (AAC m4a) | ✅ (PCM → WAV) | Stub |
+| Realtime voice chat | ✅ | ✅ (AVAudioEngine) | ✅ | Stub |
 
 The voice subsystem is implemented as plain interfaces in `commonMain/voice/` with per-platform concrete classes wired through `AppContainer`. See [Architecture → Voice subsystem](ARCHITECTURE.md#voice-subsystem) for the contract.
 
@@ -183,12 +183,26 @@ struct iOSApp: App {
 | Concern | Implementation |
 |---|---|
 | Voice message capture | `voice/IosAudioRecorder` uses `AVAudioRecorder` to write AAC `.m4a`. Lower bitrate than the Android/Desktop WAV path; OpenAI's transcription endpoint accepts `.m4a` directly |
-| Realtime mic stream | `voice/IosPcmAudioStream` is a **stub** — throws `AudioRecorderException("iOS realtime: coming soon")`. Implementation will need `AVAudioEngine` (PCM16 24 kHz tap) |
-| Realtime playback | `voice/IosPcmAudioPlayer` is a **stub** — same reason |
-| Permission | `voice/IosMicrophonePermission` wraps `AVAudioSession.sharedInstance().requestRecordPermission(...)`. `voice/IosAudioSession` configures the shared `AVAudioSession` category before recording |
+| Realtime mic stream | `voice/IosPcmAudioStream` installs an `AVAudioEngine.inputNode.installTapOnBus(...)` and runs every captured buffer through an `AVAudioConverter` to downsample whatever the input format is (typically 44.1 / 48 kHz Float32) to **PCM16 LE mono 24 kHz**. Each converted chunk is pushed through a `MutableSharedFlow<ByteArray>` (`BufferOverflow.DROP_OLDEST`, capacity 64) that `RealtimeVoiceClient` collects and base64-wraps into `input_audio_buffer.append` |
+| Realtime playback | `voice/IosPcmAudioPlayer` uses `AVAudioEngine` + `AVAudioPlayerNode` with the same PCM16 LE mono 24 kHz format. Each `response.audio.delta` chunk arriving from the server is wrapped in an `AVAudioPCMBuffer` and `scheduleBuffer(...)` runs them back-to-back without gaps |
+| Audio session | `voice/IosAudioSession` configures the shared `AVAudioSession` to `AVAudioSessionCategoryPlayAndRecord` and calls `setActive(true)` — required for full-duplex (record + playback at the same time) |
+| Permission | `voice/IosMicrophonePermission` wraps `AVAudioSession.sharedInstance().requestRecordPermission(...)`. The same `NSMicrophoneUsageDescription` covers push-to-talk recording **and** the realtime session |
 | Info.plist | `NSMicrophoneUsageDescription` is required — see above |
 
-iOS realtime is intentionally deferred in v1: the `iosApp/Configuration/Config.xcconfig` already adds `-lsqlite3` to the linker flags for the Compose-MP framework, but the realtime audio engine needs more wiring. Tracked as "iOS realtime: coming soon" in [App Overview → What's next](APP_OVERVIEW.md#whats-next).
+iOS reaches feature parity with Android and Desktop in v1: `MainViewController.kt` constructs `IosPcmAudioStream`, `IosPcmAudioPlayer`, and `RealtimeVoiceClient` eagerly and passes them all into `AppContainer` (no nullable fields), so the 🎙 button in the chat top bar appears on iOS too.
+
+> **K/N cinterop tip — `AVAudioConverter` callback.** The Kotlin/Native 2.3.20 binding for `convertToBuffer:error:withInputFromBlock:` exposes the `outStatus` parameter as `CPointer<AVAudioConverterInputStatusVar>?`, and the `Var` type is opaque (no `.value` member). Reinterpret the pointer as `LongVar` and write the raw enum value:
+>
+> ```kotlin
+> import kotlinx.cinterop.LongVar
+> import kotlinx.cinterop.value     // value is an EXTENSION property — must be imported explicitly
+> import kotlinx.cinterop.reinterpret
+>
+> val statusPtr = status?.reinterpret<LongVar>()
+> statusPtr?.pointed?.let { it.value = AVAudioConverterInputStatus_HaveData.toLong() }
+> ```
+>
+> See also [Standards → cinterop tips](STANDARDS.md#cinterop-tips-kotlinnative).
 
 ### Gotchas
 

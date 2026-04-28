@@ -103,7 +103,7 @@ Is the code an entry point (Activity, MainViewController, Window, ComposeViewpor
 | `voice/` | `commonMain` | `AudioRecorder` / `PcmAudioStream` / `PcmAudioPlayer` / `MicrophonePermission` interfaces, plus `RecordedAudio`, `WavWriter`, `Base64Audio` helpers |
 | `ui/` | `commonMain` | `ChatScreen`, `ChatBubble`, `RealtimeVoiceScreen`, `theme/AppTheme` |
 | `voice/Android*` | `androidMain` | `AndroidAudioRecorder` (AudioRecord), `AndroidPcmAudioStream`/`Player` (24 kHz), `AndroidMicrophonePermission` |
-| `voice/Ios*` | `iosMain` | `IosAudioRecorder` (AVAudioRecorder, AAC `.m4a`), `IosMicrophonePermission`, `IosAudioSession`. **`IosPcmAudioStream` and `IosPcmAudioPlayer` are stubs** — realtime planned |
+| `voice/Ios*` | `iosMain` | `IosAudioRecorder` (AVAudioRecorder, AAC `.m4a`), `IosMicrophonePermission`, `IosAudioSession` (PlayAndRecord), `IosPcmAudioStream` (AVAudioEngine tap + AVAudioConverter → PCM16 24 kHz), `IosPcmAudioPlayer` (AVAudioEngine + AVAudioPlayerNode) |
 | `voice/Jvm*` | `jvmMain` | `JvmAudioRecorder` (TargetDataLine, WAV), `JvmPcmAudioStream`/`Player` |
 | `voice/Web*` | `jsMain` + `wasmJsMain` | All stubs that throw `AudioRecorderException` — voice unsupported on Web in v1 |
 

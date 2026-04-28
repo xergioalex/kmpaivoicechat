@@ -4,7 +4,7 @@ KMP AI Voice Chat is a Kotlin Multiplatform + Compose Multiplatform demo app tha
 
 **This MVP calls OpenAI directly from the client for demo purposes only.** A production version should use a backend proxy to keep the API key secure. See [Security warning](#security-warning) below and [`docs/SECURITY.md`](docs/SECURITY.md) for the full guidance.
 
-![KMP AI Voice Chat running on the Android emulator alongside the source tree in Android Studio](assets/android_studio_setup.png)
+![KMP AI Voice Chat running on the Android emulator alongside the source tree in Android Studio. The chat UI shows the empty-state prompt, a text composer with the microphone button, and the realtime voice action in the top bar.](assets/android_studio_setup.png)
 
 ## Features
 
@@ -46,7 +46,8 @@ commonMain   ui/ ── ChatScreen          RealtimeVoiceScreen
                        │  (interfaces in commonMain, concrete classes per platform)
                        │
    androidMain (OkHttp + AudioRecord/AudioTrack)
-   iosMain     (Darwin + AVAudioRecorder; realtime stubbed in v1)
+   iosMain     (Darwin + AVAudioRecorder for messages,
+                AVAudioEngine + AVAudioConverter + AVAudioPlayerNode for realtime)
    jvmMain     (CIO + javax.sound.sampled)
    jsMain & wasmJsMain (JS engine; voice stubs)
 ```

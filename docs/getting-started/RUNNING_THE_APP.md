@@ -4,7 +4,7 @@ How to run KMP AI Voice Chat on every target. Each section explains what to do, 
 
 If you haven't installed your tools yet, start with [Environment Setup](ENVIRONMENT_SETUP.md). For raw Gradle task references see [`../DEVELOPMENT_COMMANDS.md`](../DEVELOPMENT_COMMANDS.md). For per-platform internals see [`../PLATFORMS.md`](../PLATFORMS.md).
 
-What KMP AI Voice Chat shows when it runs correctly: a chat screen with the prompt **"Ask anything by text or voice to start the conversation."**, a text input bar with a send button, a **microphone button** (when input is blank, on Android/iOS/Desktop), and a top-bar action that opens the **realtime voice screen** (Android/Desktop only — iOS realtime is a stub in v1). Type a message, press send, and an assistant reply should arrive in a few seconds (Android, iOS, Desktop only — see [Web caveat](#web-caveat) below).
+What KMP AI Voice Chat shows when it runs correctly: a chat screen with the prompt **"Ask anything by text or voice to start the conversation."**, a text input bar with a send button, a **microphone button** (when input is blank, on Android/iOS/Desktop), and a top-bar action that opens the **realtime voice screen** (Android, iOS, and Desktop). Type a message, press send, and an assistant reply should arrive in a few seconds (Android, iOS, Desktop only — see [Web caveat](#web-caveat) below).
 
 If the send button surfaces an error like *"Missing OpenAI API key"*, you haven't configured `.env` yet — see [Environment Setup → Configure your OpenAI API key](ENVIRONMENT_SETUP.md#configure-your-openai-api-key).
 
@@ -14,7 +14,7 @@ The first time you tap the microphone button on Android or iOS, the OS asks for 
 
 On macOS, the JVM build triggers a system permission dialog the first time it touches `javax.sound.sampled` — approve once and the grant survives subsequent launches. There is no in-app prompt because the desktop build uses `AlwaysGrantedMicrophonePermission` (the OS handles consent at the JVM level).
 
-iOS realtime voice chat is **not available in v1** — `IosPcmAudioStream` and `IosPcmAudioPlayer` are stubs. The "open realtime" affordance hides itself when the realtime client is null. See [Platforms → iOS → Voice](../PLATFORMS.md#voice-ios).
+iOS realtime voice chat ships in v1 — `IosPcmAudioStream` taps `AVAudioEngine.inputNode` (with `AVAudioConverter` downsampling to PCM16 24 kHz mono) and `IosPcmAudioPlayer` schedules incoming chunks through an `AVAudioPlayerNode`. The "open realtime" affordance shows up on Android, iOS, and Desktop; only the Web targets hide it (the PCM stream/player throw `AudioRecorderException` there). See [Platforms → iOS → Voice (iOS)](../PLATFORMS.md#voice-ios).
 
 ---
 

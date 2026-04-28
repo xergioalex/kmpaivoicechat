@@ -304,12 +304,11 @@ If the Android app crashes with `LifecycleOwners must call register before they 
 
 **Symptom**: The "open realtime voice chat" affordance is missing from the chat top bar, or `RealtimeVoiceScreen` shows the unsupported message.
 
-**Cause**: The platform's `realtimeClient` was wired as `null` in `AppContainer`. In v1 this is intentional on **iOS** (the PCM stream and player are stubs — realtime is "coming soon") and on **Web** (the recorder/stream/player throw `AudioRecorderException`).
+**Cause**: The platform's `realtimeClient` was wired as `null` in `AppContainer`. In v1 this only happens on **Web** (the `WebPcmAudioStream` / `WebPcmAudioPlayer` throw `AudioRecorderException`, so `jsMain` / `wasmJsMain` build a text-only container). Android, iOS, and Desktop all wire a real `RealtimeVoiceClient` and expose the affordance.
 
 **Fix**:
 
-- **Use Android or Desktop** to test the realtime feature
-- **iOS**: implementation requires `AVAudioEngine` taps for PCM16 24 kHz mono input and an `AVAudioPlayerNode` for playback. Tracked in [App Overview → What's next](../APP_OVERVIEW.md#whats-next)
+- **Android, iOS, or Desktop**: the realtime feature should already be available. If the button is missing, confirm the platform entry point is constructing `RealtimeVoiceClient` and passing it to `AppContainer` (the iOS path lives in `MainViewController.kt` — `IosPcmAudioStream` + `IosPcmAudioPlayer` + `RealtimeVoiceClient` must all be non-null)
 - **Web**: implementation requires `MediaStream` + `AudioWorkletNode`. Tracked in [Platforms → Web → Voice (Web)](../PLATFORMS.md#voice-web)
 
 ---
